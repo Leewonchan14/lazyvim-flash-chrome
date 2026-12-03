@@ -18,6 +18,8 @@
   h1 { font-size: 24px; line-height: 32px; margin: 0 0 18px; }
   p { margin: 0 0 18px; }
   pre { font: 13px/20px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; margin: 0 0 18px; white-space: pre; }
+  .modal-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,.35); }
+  #test-modal { position: fixed; left: 50%; top: 50%; transform: translate(-50%,-50%); width: 460px; background: #fff; border: 2px solid #333; padding: 22px; z-index: 1000; }
   .tools { margin: 0 0 22px; }
   input { font: inherit; padding: 4px 6px; width: 300px; }
   button { font: inherit; padding: 4px 12px; }
@@ -73,6 +75,19 @@
   <pre id="pre1">    indented line with trailing spaces    </pre>
   <p id="p-ko">플래시 한글 검색 테스트입니다. 플래시 점프.</p>
   <p id="p-click"><a id="click-link" href="#clicked">click link target</a> and <button id="click-btn">click button target</button></p>
+  <div id="scroll-box" style="position:fixed;left:-10000px;top:8px;width:250px;height:200px;overflow:auto;border:1px solid #bbb;padding:8px;box-sizing:border-box;background:#fff;z-index:5">
+    <div id="scroll-inner"></div>
+  </div>
+  <p><button id="open-test-modal">open test modal</button></p>
+  <div id="modal-root" hidden>
+    <div class="modal-backdrop"></div>
+    <div id="test-modal" role="dialog" aria-modal="true">
+      <h2>test modal heading</h2>
+      <p>modal alpha beta gamma delta</p>
+      <p><input id="modal-input" placeholder="modal input"></p>
+      <button id="close-test-modal">close modal</button>
+    </div>
+  </div>
   <p id="p30">asperiores repellat sed ut perspiciatis unde omnis iste natus error sit voluptatem</p>
 </main>
 <script>
@@ -84,6 +99,27 @@
   document.getElementById('click-btn').addEventListener('click', function () {
     window.__clicks.push('button');
   });
+  const scrollInner = document.getElementById('scroll-inner');
+  for (let i = 1; i <= 40; i += 1) {
+    const row = document.createElement('div');
+    row.className = 'scroll-row';
+    row.textContent = 'tree row ' + i + ' alpha';
+    row.style.cssText = 'height:24px;line-height:24px';
+    scrollInner.append(row);
+  }
+  const modalRoot = document.getElementById('modal-root');
+  document.getElementById('open-test-modal').addEventListener('click', () => {
+    modalRoot.hidden = false;
+    document.getElementById('modal-input').focus();
+  });
+  document.getElementById('close-test-modal').addEventListener('click', () => {
+    modalRoot.hidden = true;
+  });
+  document.addEventListener('focusin', (e) => {
+    if (!modalRoot.hidden && !modalRoot.contains(e.target)) {
+      document.getElementById('modal-input').focus();
+    }
+  }, true);
 </script>
 </body>
 </html>
