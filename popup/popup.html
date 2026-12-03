@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LazyVim Flash</title>
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <main class="card">
+    <header>
+      <div>
+        <h1>LazyVim Flash</h1>
+        <p class="subtitle">Vim-style page navigation</p>
+      </div>
+      <label class="switch" aria-label="Enable LazyVim Flash">
+        <input id="enabled" type="checkbox">
+        <span class="track" aria-hidden="true"></span>
+      </label>
+    </header>
+    <p id="status" role="status">Loading…</p>
+    <section aria-label="Keymap">
+      <h2>Keymap</h2>
+      <dl>
+        <div><dt>h j k l</dt><dd>Move</dd></div>
+        <div><dt>w / b</dt><dd>Word start</dd></div>
+        <div><dt>0 / $ / M</dt><dd>Line start / end / screen center</dd></div>
+        <div><dt>Ctrl+d / Ctrl+u</dt><dd>Half-page scroll</dd></div>
+        <div><dt>v … y</dt><dd>Select and copy</dd></div>
+        <div><dt>s … label</dt><dd>Flash jump</dd></div>
+        <div><dt>Esc</dt><dd>Return to normal</dd></div>
+      </dl>
+    </section>
+    <footer>Version 0.1.0</footer>
+  </main>
+  <script src="popup.js"></script>
+</body>
+</html>

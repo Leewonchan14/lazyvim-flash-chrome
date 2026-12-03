@@ -1,0 +1,25 @@
+{
+  "manifest_version": 3,
+  "name": "LazyVim Flash",
+  "version": "0.1.0",
+  "description": "Vim-style keyboard navigation and flash hints for web pages.",
+  "permissions": ["storage"],
+  "action": {
+    "default_popup": "popup/popup.html"
+  },
+  "content_scripts": [
+    {
+      "matches": ["http://*/*", "https://*/*", "file:///*"],
+      "js": [
+        "src/render.js",
+        "src/indexer.js",
+        "src/cursor.js",
+        "src/visual.js",
+        "src/flash.js",
+        "src/content.js"
+      ],
+      "run_at": "document_idle",
+      "all_frames": false
+    }
+  ]
+}

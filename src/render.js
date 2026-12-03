@@ -1,0 +1,206 @@
+(function (root) {
+  'use strict';
+
+  const STYLE = `
+    :host {
+      all: initial;
+      position: fixed;
+      left: 0;
+      top: 0;
+      width: 0;
+      height: 0;
+      z-index: 2147483647;
+      pointer-events: none;
+    }
+    #layer {
+      position: fixed;
+      inset: 0;
+      overflow: visible;
+      pointer-events: none;
+      color: #111;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+    #layer[hidden] { display: none; }
+    .cursor, .selection, .hint, .match, .pill, .toast { position: fixed; box-sizing: border-box; pointer-events: none; }
+    .cursor {
+      border: 1px solid rgba(255,157,0,.95);
+      border-radius: 2px;
+      background: rgba(255,157,0,.55);
+      z-index: 6;
+    }
+    .cursor.visual { border-color: rgba(64,120,255,.95); background: rgba(64,120,255,.75); }
+    .selection { z-index: 4; background: rgba(64,120,255,.35); }
+    .match {
+      z-index: 3;
+      border-bottom: 2px solid rgba(255,157,0,.95);
+      background: rgba(255,157,0,.16);
+    }
+    .hint {
+      z-index: 7;
+      width: 16px;
+      height: 16px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 4px;
+      background: #ff9d00;
+      color: #241700;
+      font: 700 11px/16px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      box-shadow: 0 1px 3px rgba(0,0,0,.35);
+    }
+    .hint[hidden] { display: none !important; }
+    .pill {
+      z-index: 8;
+      left: 50%;
+      bottom: 18px;
+      transform: translateX(-50%);
+      min-width: 100px;
+      max-width: calc(100vw - 24px);
+      padding: 7px 12px;
+      border: 1px solid #ff9d00;
+      border-radius: 999px;
+      background: rgba(24,22,19,.94);
+      color: #fff;
+      font: 12px/1.35 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      text-align: center;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    .toast {
+      z-index: 9;
+      left: 50%;
+      bottom: 62px;
+      transform: translateX(-50%);
+      padding: 7px 11px;
+      border-radius: 6px;
+      background: rgba(24,22,19,.94);
+      color: #fff;
+      font: 12px/1.35 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      white-space: nowrap;
+    }
+  `;
+
+  function setRect(element, rect, width = rect.width, height = rect.height) {
+    const left = rect.left + 'px';
+    const top = rect.top + 'px';
+    const nextWidth = Math.max(0, width) + 'px';
+    const nextHeight = Math.max(0, height) + 'px';
+    if (element.style.left !== left) element.style.left = left;
+    if (element.style.top !== top) element.style.top = top;
+    if (element.style.width !== nextWidth) element.style.width = nextWidth;
+    if (element.style.height !== nextHeight) element.style.height = nextHeight;
+  }
+
+  function create(host) {
+    const shadow = host.attachShadow({ mode: 'open' });
+    const style = document.createElement('style');
+    style.textContent = STYLE;
+    const layer = document.createElement('div');
+    layer.id = 'layer';
+    layer.setAttribute('aria-hidden', 'true');
+    const matches = document.createElement('div');
+    const selections = document.createElement('div');
+    const cursor = document.createElement('div');
+    const hints = document.createElement('div');
+    const pill = document.createElement('div');
+    const toast = document.createElement('div');
+    cursor.className = 'cursor';
+    pill.className = 'pill';
+    toast.className = 'toast';
+    toast.hidden = true;
+    layer.append(matches, selections, cursor, hints, pill, toast);
+    shadow.append(style, layer);
+
+    const matchElements = [];
+    const selectionElements = [];
+    const hintElements = [];
+    let lastPill = '';
+    let lastToast = '';
+
+    function updateRects(container, elements, rects, className) {
+      while (elements.length < rects.length) {
+        const element = document.createElement('div');
+        element.className = className;
+        elements.push(element);
+        container.append(element);
+      }
+      for (let i = 0; i < elements.length; i += 1) {
+        const element = elements[i];
+        if (i < rects.length) {
+          element.hidden = false;
+          setRect(element, rects[i]);
+        } else {
+          element.hidden = true;
+        }
+      }
+    }
+
+    function updateHints(hintData) {
+      while (hintElements.length < hintData.length) {
+        const element = document.createElement('div');
+        element.className = 'hint';
+        hintElements.push(element);
+        hints.append(element);
+      }
+      for (let i = 0; i < hintElements.length; i += 1) {
+        const element = hintElements[i];
+        if (i < hintData.length) {
+          const hint = hintData[i];
+          element.hidden = false;
+          if (element.textContent !== hint.label) element.textContent = hint.label;
+          setRect(element, hint.labelRect, 16, 16);
+        } else {
+          element.hidden = true;
+        }
+      }
+    }
+    function updateCursor(data) {
+      const rect = data.cursorRect;
+      const width = Math.max(6, rect.width || 0);
+      const height = Math.max(14, rect.height || 0);
+      setRect(cursor, rect, width, height);
+      cursor.classList.toggle('visual', data.mode === 'visual');
+      const opacity = data.editable ? '.35' : '1';
+      if (cursor.style.opacity !== opacity) cursor.style.opacity = opacity;
+    }
+
+    function updateToast(text) {
+      const nextToast = text || '';
+      if (nextToast === lastToast) return;
+      toast.textContent = nextToast;
+      toast.hidden = !nextToast;
+      lastToast = nextToast;
+    }
+
+    return {
+      render(data) {
+        const hidden = !data.enabled;
+        if (layer.hidden !== hidden) layer.hidden = hidden;
+        if (hidden) return;
+
+        updateCursor(data);
+        updateRects(matches, matchElements, data.matchRects || [], 'match');
+        updateRects(selections, selectionElements, data.selectionRects || [], 'selection');
+        updateHints(data.hints || []);
+
+        const nextPill = data.mode === 'flash'
+          ? 's: ' + (data.flashQuery || '') + '\n' + (data.matchCount || 0) + ' matches'
+          : '';
+        if (nextPill !== lastPill) {
+          pill.textContent = nextPill;
+          lastPill = nextPill;
+        }
+        pill.hidden = data.mode !== 'flash';
+        updateToast(data.toastText);
+      },
+      updateCursor(data) {
+        if (data.enabled) updateCursor(data);
+      },
+      setToast(text) {
+        updateToast(text);
+      }
+    };
+  }
+
+  root.Renderer = { create };
+})(globalThis.VimFlash = globalThis.VimFlash || {});
