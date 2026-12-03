@@ -349,10 +349,92 @@
     }
   }
 
+  function intersectRect(rect, box) {
+    return rect.right >= box.left && rect.left <= box.right &&
+      rect.bottom >= box.top && rect.top <= box.bottom;
+  }
+
+  function scrollTargetForCursor() {
+    if (!cursorChar || !cursorChar.node) return null;
+    const rect = root.Cursor.rectForChar(cursorChar) || cursorChar.rect;
+    if (!rect) return null;
+    let element = cursorChar.node.parentElement;
+    while (element && element !== document.body) {
+      let style = null;
+      try {
+        style = getComputedStyle(element);
+      } catch (_) {
+        style = null;
+      }
+      if (style && (style.overflowY === 'auto' || style.overflowY === 'scroll') &&
+          element.scrollHeight > element.clientHeight + 1) {
+        const box = element.getBoundingClientRect();
+        if (intersectRect(rect, box)) return element;
+      }
+      element = element.parentElement;
+    }
+    return null;
+  }
+
+  function clampScrollTop(element, value) {
+    const max = Math.max(0, element.scrollHeight - element.clientHeight);
+    return Math.min(max, Math.max(0, value));
+  }
+
+  function nearestInBox(x, y, box, maxDistance = Infinity) {
+    let best = null;
+    let bestDistance = maxDistance;
+    for (const character of indexer.chars) {
+      const rect = character.rect;
+      if (!rect || !intersectRect(rect, box)) continue;
+      const dx = x < rect.left ? rect.left - x : x > rect.right ? x - rect.right : 0;
+      const dy = y < rect.top ? rect.top - y : y > rect.bottom ? y - rect.bottom : 0;
+      const distance = Math.hypot(dx, dy);
+      if (distance <= bestDistance) {
+        bestDistance = distance;
+        best = character;
+      }
+    }
+    return best;
+  }
+
+  function linesInside(element) {
+    if (!element) return indexer.lines;
+    return indexer.lines.filter(line =>
+      line.chars.length && element.contains(line.chars[0].node));
+  }
+
   function ensureVisible() {
     if (!cursorChar) return;
-    const rect = root.Cursor.rectForChar(cursorChar);
+    const key = root.Cursor.keyFor(cursorChar);
+    let rect = root.Cursor.rectForChar(cursorChar);
     if (!rect) return;
+    let changed = false;
+    let element = cursorChar.node?.parentElement || null;
+    while (element && element !== document.body) {
+      let style = null;
+      try {
+        style = getComputedStyle(element);
+      } catch (_) {
+        style = null;
+      }
+      if (style && (style.overflowY === 'auto' || style.overflowY === 'scroll') &&
+          element.scrollHeight > element.clientHeight + 1) {
+        const box = element.getBoundingClientRect();
+        let delta = 0;
+        if (rect.top < box.top) delta = rect.top - box.top;
+        else if (rect.bottom > box.bottom) delta = rect.bottom - box.bottom;
+        if (delta) {
+          const next = clampScrollTop(element, element.scrollTop + delta);
+          if (next !== element.scrollTop) {
+            element.scrollTop = next;
+            changed = true;
+            rect = root.Cursor.rectForChar(cursorChar) || rect;
+          }
+        }
+      }
+      element = element.parentElement;
+    }
     let left = 0;
     let top = 0;
     if (rect.left < 0) left = rect.left;
@@ -360,8 +442,10 @@
     if (rect.top < 0) top = rect.top;
     else if (rect.bottom > window.innerHeight) top = rect.bottom - window.innerHeight;
     if (left || top) {
-      const key = root.Cursor.keyFor(cursorChar);
       scrollInstant(left, top);
+      changed = true;
+    }
+    if (changed) {
       indexer.rebuild();
       cursorChar = root.Cursor.find(indexer, key) || cursorChar;
     }
@@ -558,11 +642,13 @@
     }
     const currentLine = indexer.lines[cursorChar.lineIndex];
     if (!currentLine) return null;
+    const scopeTarget = scrollTargetForCursor();
+    const scope = scopeTarget ? linesInside(scopeTarget) : indexer.lines;
     let bestLine = null;
     let bestScore = Infinity;
     let bestVerticalGap = Infinity;
     let bestHorizontalOverlap = -Infinity;
-    for (const line of indexer.lines) {
+    for (const line of scope) {
       if (line === currentLine || !line.chars.length) continue;
       const verticalGap = direction > 0
         ? line.top - currentLine.bottom
@@ -638,18 +724,28 @@
   }
 
   function moveViewportLine(action) {
-    const visible = visibleLines();
+    const targetElement = scrollTargetForCursor();
+    let visible;
+    let box;
+    if (targetElement) {
+      box = targetElement.getBoundingClientRect();
+      visible = linesInside(targetElement).filter(line =>
+        line.bottom > box.top && line.top < box.bottom);
+    } else {
+      box = { top: 0, bottom: window.innerHeight };
+      visible = visibleLines();
+    }
     if (!visible.length) return null;
     let target;
     if (action === 'H') {
-      const full = visible.filter(line => line.top >= 0 && line.bottom <= window.innerHeight);
+      const full = visible.filter(line => line.top >= box.top && line.bottom <= box.bottom);
       target = (full.length ? full : visible)[0];
     } else if (action === 'L') {
-      const full = visible.filter(line => line.top >= 0 && line.bottom <= window.innerHeight);
+      const full = visible.filter(line => line.top >= box.top && line.bottom <= box.bottom);
       const candidates = full.length ? full : visible;
       target = candidates[candidates.length - 1];
     } else {
-      const center = window.innerHeight / 2;
+      const center = (box.top + box.bottom) / 2;
       target = visible.reduce((best, line) =>
         Math.abs((line.top + line.bottom) / 2 - center) < Math.abs((best.top + best.bottom) / 2 - center)
           ? line : best, visible[0]);
@@ -785,8 +881,8 @@
       switch (action) {
         case 'h': next = indexer.chars[cursorChar.absIndex - 1] || null; break;
         case 'l': next = indexer.chars[cursorChar.absIndex + 1] || null; break;
-        case 'j': next = moveVertical(1); break;
-        case 'k': next = moveVertical(-1); break;
+        case 'j': next = moveVertical(1) || scrollEdge(1); break;
+        case 'k': next = moveVertical(-1) || scrollEdge(-1); break;
         case 'w': next = moveWordForward(); break;
         case 'W': next = moveWordForward(true); break;
         case 'b': next = moveWordBackward(); break;
@@ -831,9 +927,17 @@
         else {
           originKey = root.Cursor.keyFor(cursorChar);
           originEntry = jumpEntryFor(originKey, cursorChar);
-          window.scrollTo({ top: 0, behavior: 'instant' });
-          indexer.rebuild();
-          target = lineByNumber(0);
+          const scrollTarget = scrollTargetForCursor();
+          if (scrollTarget) {
+            scrollTarget.scrollTop = 0;
+            indexer.rebuild();
+            const scoped = linesInside(scrollTarget);
+            target = scoped[0]?.chars[0] || null;
+          } else {
+            window.scrollTo({ top: 0, behavior: 'instant' });
+            indexer.rebuild();
+            target = lineByNumber(0);
+          }
         }
         break;
       case 'G':
@@ -841,9 +945,17 @@
         else {
           originKey = root.Cursor.keyFor(cursorChar);
           originEntry = jumpEntryFor(originKey, cursorChar);
-          window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' });
-          indexer.rebuild();
-          target = lineByNumber(indexer.lines.length - 1);
+          const scrollTarget = scrollTargetForCursor();
+          if (scrollTarget) {
+            scrollTarget.scrollTop = scrollTarget.scrollHeight;
+            indexer.rebuild();
+            const scoped = linesInside(scrollTarget);
+            target = scoped[scoped.length - 1]?.chars[0] || null;
+          } else {
+            window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' });
+            indexer.rebuild();
+            target = lineByNumber(indexer.lines.length - 1);
+          }
         }
         break;
       case 'H': case 'M': case 'L': target = moveViewportLine(action); break;
@@ -869,36 +981,79 @@
   }
 
   function scrollAndReanchor(delta, keepCharacter) {
+    const target = scrollTargetForCursor();
     const before = cursorRect();
     const point = { x: before.left + before.width / 2, y: before.top + before.height / 2 };
     const key = root.Cursor.keyFor(cursorChar);
-    scrollInstant(0, delta);
-    indexer.rebuild();
-    if (keepCharacter) {
-      const same = root.Cursor.find(indexer, key);
-      const rect = root.Cursor.rectForChar(same);
-      if (same && rect && rect.right >= 0 && rect.left <= window.innerWidth &&
-          rect.bottom >= 0 && rect.top <= window.innerHeight) {
-        cursorChar = same;
+    if (target) {
+      target.scrollTop = clampScrollTop(target, target.scrollTop + delta);
+      indexer.rebuild();
+      const box = target.getBoundingClientRect();
+      const x = Math.min(box.right, Math.max(box.left, point.x));
+      const y = Math.min(box.bottom, Math.max(box.top, point.y));
+      if (keepCharacter) {
+        const same = root.Cursor.find(indexer, key);
+        const rect = root.Cursor.rectForChar(same);
+        if (same && rect && intersectRect(rect, box)) {
+          cursorChar = same;
+        } else {
+          cursorChar = nearestInBox(x, y, box, 200) || nearestInBox(x, y, box) || same || cursorChar;
+        }
       } else {
-        cursorChar = nearestOnScreen(point.x, point.y, 200) || nearestOnScreen(point.x, point.y) || same || cursorChar;
+        cursorChar = nearestInBox(x, y, box, 200) || nearestInBox(x, y, box) || cursorChar;
       }
     } else {
-      cursorChar = nearestOnScreen(point.x, point.y, 200) || nearestOnScreen(point.x, point.y) || cursorChar;
+      scrollInstant(0, delta);
+      indexer.rebuild();
+      if (keepCharacter) {
+        const same = root.Cursor.find(indexer, key);
+        const rect = root.Cursor.rectForChar(same);
+        if (same && rect && rect.right >= 0 && rect.left <= window.innerWidth &&
+            rect.bottom >= 0 && rect.top <= window.innerHeight) {
+          cursorChar = same;
+        } else {
+          cursorChar = nearestOnScreen(point.x, point.y, 200) || nearestOnScreen(point.x, point.y) || same || cursorChar;
+        }
+      } else {
+        cursorChar = nearestOnScreen(point.x, point.y, 200) || nearestOnScreen(point.x, point.y) || cursorChar;
+      }
     }
     desiredX = null;
     ensureVisible();
     writeState('scroll');
   }
 
+  function scrollEdge(direction) {
+    if (!cursorChar) return null;
+    const target = scrollTargetForCursor();
+    if (!target) return null;
+    const before = cursorRect();
+    const point = { x: before.left + before.width / 2, y: before.top + before.height / 2 };
+    const step = Math.max(1, (indexer.lines[cursorChar.lineIndex]?.height || 18) * 3);
+    const next = clampScrollTop(target, target.scrollTop + direction * step);
+    if (next === target.scrollTop) return null;
+    const key = root.Cursor.keyFor(cursorChar);
+    target.scrollTop = next;
+    indexer.rebuild();
+    const box = target.getBoundingClientRect();
+    const x = Math.min(box.right, Math.max(box.left, point.x));
+    const y = Math.min(box.bottom, Math.max(box.top, point.y));
+    cursorChar = root.Cursor.find(indexer, key) || nearestInBox(x, y, box) || cursorChar;
+    return moveVertical(direction);
+  }
+
   function scrollHalfPage(direction, count = 1) {
-    scrollAndReanchor(direction * window.innerHeight / 2 * count, false);
+    const target = scrollTargetForCursor();
+    const page = target ? target.clientHeight : window.innerHeight;
+    scrollAndReanchor(direction * page / 2 * count, false);
   }
 
   function scrollFullPage(direction, count = 1) {
+    const target = scrollTargetForCursor();
+    const page = target ? target.clientHeight : window.innerHeight;
     const line = cursorChar ? indexer.lines[cursorChar.lineIndex] : null;
     const lineHeight = line?.height || 18;
-    scrollAndReanchor(direction * Math.max(0, window.innerHeight - 2 * lineHeight) * count, false);
+    scrollAndReanchor(direction * Math.max(0, page - 2 * lineHeight) * count, false);
   }
 
   function scrollLine(direction, count = 1) {
@@ -909,12 +1064,19 @@
   function scrollCursorLine(alignment) {
     const line = cursorChar ? indexer.lines[cursorChar.lineIndex] : null;
     if (!line) return;
+    const target = scrollTargetForCursor();
+    const box = target ? target.getBoundingClientRect()
+      : { top: 0, bottom: window.innerHeight };
     const delta = alignment === 'center'
-      ? (line.top + line.bottom) / 2 - window.innerHeight / 2
-      : alignment === 'top' ? line.top : line.bottom - window.innerHeight;
+      ? (line.top + line.bottom) / 2 - (box.top + box.bottom) / 2
+      : alignment === 'top' ? line.top - box.top : line.bottom - box.bottom;
     if (delta) {
       const key = root.Cursor.keyFor(cursorChar);
-      scrollInstant(0, delta);
+      if (target) {
+        target.scrollTop = clampScrollTop(target, target.scrollTop + delta);
+      } else {
+        scrollInstant(0, delta);
+      }
       indexer.rebuild();
       cursorChar = root.Cursor.find(indexer, key) || cursorChar;
     }

@@ -105,6 +105,21 @@
     return height;
   }
   const BLOCK_DISPLAYS = new Set(['block', 'flex', 'grid', 'list-item', 'table']);
+  const CLIP_OVERFLOW = new Set(['auto', 'scroll', 'hidden', 'clip']);
+
+  function clipsOverflow(element, cache) {
+    let value = cache.get(element);
+    if (value === undefined) {
+      try {
+        const style = getComputedStyle(element);
+        value = CLIP_OVERFLOW.has(style.overflowX) || CLIP_OVERFLOW.has(style.overflowY);
+      } catch (_) {
+        value = false;
+      }
+      cache.set(element, value);
+    }
+    return value;
+  }
 
   function blockKeyFor(node, cache) {
     let element = node.parentElement;
@@ -133,6 +148,7 @@
       this.range = null;
       this.onRebuild = onRebuild || null;
       this.enabled = true;
+      this.root = null;
       this.timer = 0;
       this.frame = 0;
       this.observer = null;
@@ -140,14 +156,27 @@
       this.onResize = () => this.schedule();
     }
 
+    observeRoot() {
+      if (typeof MutationObserver !== 'function') return;
+      if (!this.observer) this.observer = new MutationObserver(() => this.schedule());
+      this.observer.disconnect();
+      const target = this.root || document.body;
+      if (target) {
+        this.observer.observe(target, { childList: true, characterData: true, subtree: true });
+      }
+    }
+
+    setRoot(element) {
+      this.root = element && element.nodeType === Node.ELEMENT_NODE ? element : document.body;
+      this.observeRoot();
+      this.rebuild();
+    }
+
     start(onRebuild) {
       if (onRebuild) this.onRebuild = onRebuild;
       window.addEventListener('scroll', this.onScroll, { capture: true, passive: true });
       window.addEventListener('resize', this.onResize, { passive: true });
-      if (document.body && typeof MutationObserver === 'function') {
-        this.observer = new MutationObserver(() => this.schedule());
-        this.observer.observe(document.body, { childList: true, characterData: true, subtree: true });
-      }
+      this.observeRoot();
       window.addEventListener('load', this.onResize, { once: true });
       try {
         document.fonts?.ready?.then(() => this.schedule()).catch(() => {});
@@ -177,8 +206,35 @@
     }
 
     rebuild() {
-      if (!this.enabled || !document.body) return;
+      const rootElement = this.root || document.body;
+      if (!this.enabled || !rootElement) return;
       const bounds = viewportBounds(0.25, 0.25);
+      const viewport = {
+        left: 0,
+        top: 0,
+        right: Math.max(1, window.innerWidth),
+        bottom: Math.max(1, window.innerHeight)
+      };
+      const clipCache = new WeakMap();
+      const clipStyles = new WeakMap();
+      const clipRectFor = element => {
+        if (!element || element === document.documentElement) return viewport;
+        let rect = clipCache.get(element);
+        if (rect !== undefined) return rect;
+        const parentRect = clipRectFor(element.parentElement);
+        rect = parentRect;
+        if (clipsOverflow(element, clipStyles)) {
+          const box = element.getBoundingClientRect();
+          rect = {
+            left: Math.max(parentRect.left, box.left),
+            top: Math.max(parentRect.top, box.top),
+            right: Math.min(parentRect.right, box.right),
+            bottom: Math.min(parentRect.bottom, box.bottom)
+          };
+        }
+        clipCache.set(element, rect);
+        return rect;
+      };
       const rawChars = [];
       const nodes = [];
       const nodeLookup = new WeakMap();
@@ -187,7 +243,7 @@
       let measured = 0;
       let capped = false;
       const walker = document.createTreeWalker(
-        document.body,
+        rootElement,
         NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT,
         {
           acceptNode: node => {
@@ -209,6 +265,7 @@
           const available = MAX_CHARS - measured;
           const parts = graphemes(text, available + 1);
           const partCount = Math.min(available, parts.length);
+          const clip = clipRectFor(node.parentElement);
           const info = { node, text: '', endOffset: 0, chars: [] };
           for (let i = 0; i < partCount; i += 1) {
             measured += 1;
@@ -217,7 +274,7 @@
             info.endOffset = end;
             if (C0_CONTROL.test(part.text)) continue;
             const rect = rangeRectWith(measurementRange, node, part.start, end);
-            if (!rect || !intersects(rect, bounds)) continue;
+            if (!rect || !intersects(rect, bounds) || !intersects(rect, clip)) continue;
             const character = {
               node,
               start: part.start,
