@@ -6,6 +6,13 @@
   const MAX_COUNT = 999;
   const MAX_QUERY = 40;
   const MAX_JUMPS = 50;
+  const ENTRY_GUARD_MS = 400;
+  const MODAL_FOCUS_GRACE_MS = 500;
+  const JAMO_ONLY = /^[\u3131-\u318E]$/;
+  const IME_KEYS = new Set(['HangulMode', 'Process', 'Alt', 'AltGraph']);
+  const IME_CODES = new Set(['Lang1', 'Lang2', 'AltRight', 'AltLeft']);
+  const MODAL_SELECTOR =
+    'dialog[open], [aria-modal="true"], [role="dialog"], [role="alertdialog"]';
   const COUNTABLE_MOTIONS = new Set([
     'h', 'j', 'k', 'l', 'w', 'W', 'b', 'B', 'e', 'E', 'ge', 'gE',
     'G', '{', '}', '*', '#', 'n', 'N'
@@ -55,6 +62,10 @@
   let toastText = '';
   let toastTimer = 0;
   let lastState = null;
+  let lastKeyCode = '';
+  let modalElement = null;
+  let modalCheckTimer = 0;
+  let modalFocusGraceUntil = 0;
   let renderCache = {
     selectionRects: [],
     matchRects: [],
@@ -102,6 +113,27 @@
 
   function scheduleSinkFocus() {
     window.setTimeout(focusSink, 0);
+  }
+
+  function forceSinkFocus() {
+    if (!enabled) return;
+    try {
+      flashInput.focus({ preventScroll: true });
+    } catch (_) {
+      try {
+        flashInput.focus();
+      } catch (_) {
+        // Focus is best-effort in synthetic documents.
+      }
+    }
+  }
+
+  function isImeToggleKey(event) {
+    return IME_KEYS.has(event.key) || IME_CODES.has(event.code);
+  }
+
+  function isLoneJamo(text) {
+    return JAMO_ONLY.test(text);
   }
 
   function isVisualActive() {
@@ -196,6 +228,7 @@
         query: flash.query,
         matchCount: flash.results.matchCount,
         returnMode: flash.returnMode,
+        composing: Boolean(flash.composing),
         hints
       } : null,
       visual: selection ? {
@@ -214,7 +247,8 @@
         visible: isJumpPanelVisible(),
         back: jumpDebugEntries(jumpBack),
         forward: jumpDebugEntries(jumpForward, true)
-      }
+      },
+      modal: { open: Boolean(modalElement), id: modalElement?.id || '' }
     };
   }
 
@@ -316,11 +350,22 @@
     writeState();
   }
 
+  window.addEventListener('focusin', onFocusIn, true);
+  if (document.body && typeof MutationObserver === 'function') {
+    new MutationObserver(scheduleModalCheck).observe(document.documentElement, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['open', 'data-state', 'aria-modal', 'hidden']
+    });
+  }
+
   indexer.start(onIndexRebuild);
   indexer.rebuild();
   if (!cursorChar) cursorChar = root.Cursor.firstVisible(indexer);
   focusSink();
   writeState('init');
+  scheduleModalCheck();
 
   function setMode(nextMode) {
     mode = nextMode;
@@ -1122,6 +1167,142 @@
     return true;
   }
 
+  function modalVisible(element) {
+    if (!(element instanceof Element) || !element.isConnected) return false;
+    try {
+      if (typeof element.checkVisibility === 'function' &&
+          element.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) === false) {
+        return false;
+      }
+    } catch (_) {
+      // Optional visibility flags may be unsupported.
+    }
+    const rect = element.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0;
+  }
+
+  function findActiveModal() {
+    let active = null;
+    for (const element of document.querySelectorAll(MODAL_SELECTOR)) {
+      if (modalVisible(element)) active = element;
+    }
+    return active;
+  }
+
+  function firstVisibleCharInModal(element) {
+    let best = null;
+    let bestLine = Infinity;
+    let bestLeft = Infinity;
+    for (const character of indexer.chars) {
+      if (!element.contains(character.node)) continue;
+      const rect = root.Cursor.rectForChar(character);
+      if (!rect || (rect.width <= 0 && rect.height <= 0)) continue;
+      if (rect.right < 0 || rect.left > window.innerWidth ||
+          rect.bottom < 0 || rect.top > window.innerHeight) continue;
+      const line = rect.top;
+      if (line < bestLine - 4 || (Math.abs(line - bestLine) <= 4 && rect.left < bestLeft)) {
+        best = character;
+        bestLine = Math.min(line, bestLine);
+        bestLeft = rect.left;
+      }
+    }
+    return best;
+  }
+
+  function cursorStillValid(character) {
+    if (!character || !character.node.isConnected) return false;
+    const rect = root.Cursor.rectForChar(character);
+    if (!rect) return false;
+    if (rect.width <= 0 && rect.height <= 0) return false;
+    return rect.right >= 0 && rect.left <= window.innerWidth &&
+      rect.bottom >= 0 && rect.top <= window.innerHeight;
+  }
+
+  function applyModal(next) {
+    modalElement = next;
+    if (next) {
+      modalFocusGraceUntil = performance.now() + MODAL_FOCUS_GRACE_MS;
+      if (next.tagName === 'DIALOG') {
+        if (host.parentNode !== next) {
+          try {
+            next.append(host);
+          } catch (_) {
+            document.documentElement.append(host);
+          }
+        }
+      } else if (host.parentNode !== document.documentElement) {
+        document.documentElement.append(host);
+      }
+      if (typeof indexer.setRoot === 'function') indexer.setRoot(next);
+      else indexer.rebuild();
+      if (!cursorChar || !next.contains(cursorChar.node)) {
+        const inside = firstVisibleCharInModal(next);
+        if (inside) {
+          cursorChar = inside;
+          desiredX = null;
+        }
+      }
+      forceSinkFocus();
+      window.setTimeout(() => {
+        if (modalElement === next) forceSinkFocus();
+      }, 0);
+      writeState('modal-open');
+      return;
+    }
+
+    if (host.parentNode !== document.documentElement) document.documentElement.append(host);
+    if (typeof indexer.setRoot === 'function') indexer.setRoot(document.body);
+    else indexer.rebuild();
+    if (!cursorStillValid(cursorChar)) {
+      cursorChar = root.Cursor.firstVisible(indexer) ||
+        nearestOnScreen(window.innerWidth / 2, window.innerHeight / 2, Infinity, true) || null;
+      desiredX = null;
+    }
+    if (!cursorChar) {
+      fallbackRect = {
+        left: Math.max(0, window.innerWidth / 2 - 4),
+        top: Math.max(0, window.innerHeight / 2 - 9),
+        width: 8,
+        height: 18
+      };
+    }
+    forceSinkFocus();
+    writeState('modal-close');
+  }
+
+  function scheduleModalCheck() {
+    if (modalCheckTimer) return;
+    modalCheckTimer = window.setTimeout(() => {
+      modalCheckTimer = 0;
+      if (enabled) applyModalIfChanged();
+    }, 40);
+  }
+
+  function applyModalIfChanged() {
+    const next = findActiveModal();
+    if (next !== modalElement) applyModal(next);
+  }
+
+  function pathIncludesHost(event) {
+    if (event.target === host) return true;
+    return typeof event.composedPath === 'function' && event.composedPath().includes(host);
+  }
+
+  function onFocusIn(event) {
+    if (pathIncludesHost(event)) {
+      event.stopImmediatePropagation();
+      return;
+    }
+    if (!enabled || !modalElement) return;
+    if (performance.now() > modalFocusGraceUntil) return;
+    const target = event.target;
+    if (!(target instanceof Element) || target === host) return;
+    if (!modalElement.contains(target) || !editableElement(target)) return;
+    window.setTimeout(() => {
+      if (enabled && modalElement && performance.now() <= modalFocusGraceUntil) forceSinkFocus();
+    }, 0);
+  }
+
   function enterVisual(linewise = false) {
     if (!cursorChar) return;
     visualAnchor = cursorChar;
@@ -1136,10 +1317,18 @@
       query: '',
       anchor: cursorChar,
       returnMode,
+      composing: false,
+      entryAt: performance.now(),
+      entryCode: lastKeyCode,
       results: { matches: [], hints: [], matchCount: 0 }
     };
     mode = 'flash';
     flashInput.value = '';
+    try {
+      flashInput.setSelectionRange(0, 0);
+    } catch (_) {
+      // An active IME composition may refuse selection updates.
+    }
     refreshFlash();
     try {
       flashInput.focus({ preventScroll: true });
@@ -1151,7 +1340,11 @@
 
   function clearFlashInput() {
     flashInput.value = '';
-    if (host.shadowRoot.activeElement === flashInput) flashInput.blur();
+    try {
+      flashInput.setSelectionRange(0, 0);
+    } catch (_) {
+      // An active IME composition may refuse selection updates.
+    }
   }
 
   function exitFlash(action = 'flash-exit') {
@@ -1190,7 +1383,13 @@
 
   function handleFlashKeydown(event) {
     if (!flash) return false;
+    if (isImeToggleKey(event)) return false;
     if (event.key === 'Escape' || event.code === 'Escape') {
+      if (flash.composing || event.isComposing) {
+        flashInput.value = '';
+        flash.query = '';
+        flash.composing = false;
+      }
       exitFlash('flash-exit');
       return true;
     }
@@ -1201,8 +1400,8 @@
       return true;
     }
     const key = typeof event.key === 'string' ? event.key : '';
-    if (!event.isComposing && !event.ctrlKey && !event.altKey && !event.metaKey &&
-        Array.from(key).length === 1 && key >= ' ' && key !== ' ' &&
+    if (!event.isComposing && !flash.composing && !event.ctrlKey && !event.altKey &&
+        !event.metaKey && Array.from(key).length === 1 && key >= ' ' && key !== ' ' &&
         flash.results.hints.some(item => item.label === key)) {
       const extended = root.Flash.match(
         indexer,
@@ -1218,9 +1417,8 @@
     return false;
   }
 
-  function onFlashInput(event) {
+  function syncFlashQuery(event, fromCompositionEnd = false) {
     if (mode !== 'flash' || !flash) return;
-    const previous = flash.query;
     const characters = Array.from(flashInput.value);
     if (characters.length > MAX_QUERY) {
       flashInput.value = characters.slice(0, MAX_QUERY).join('');
@@ -1230,25 +1428,67 @@
         // The text input may be in an active IME composition.
       }
     }
-    flash.query = Array.from(flashInput.value).slice(0, MAX_QUERY).join('');
-    if (previous && !flash.query && event.inputType?.startsWith('delete')) {
+    const next = Array.from(flashInput.value).slice(0, MAX_QUERY).join('');
+    const previous = flash.query;
+    const inEntryGuard = performance.now() < flash.entryAt + ENTRY_GUARD_MS;
+    flash.query = next;
+    refreshFlash();
+    const guardClear = inEntryGuard && (next === '' || isLoneJamo(next));
+    const residueClear = fromCompositionEnd && isLoneJamo(next) && flash.results.matchCount === 0;
+    if (guardClear || residueClear) {
+      flashInput.value = '';
+      flash.query = '';
+      refreshFlash();
+      writeState('flash-type');
+      return;
+    }
+    if (!fromCompositionEnd && previous && !flash.query &&
+        event?.inputType?.startsWith('delete')) {
       exitFlash('flash-exit');
       return;
     }
-    refreshFlash();
     writeState('flash-type');
   }
 
   flashInput.addEventListener('input', event => {
-    if (mode === 'flash' && flash) onFlashInput(event);
-    else if (!event.isComposing) flashInput.value = '';
+    if (mode === 'flash' && flash) {
+      if (!event.isComposing) flash.composing = false;
+      syncFlashQuery(event);
+    } else if (!event.isComposing) {
+      flashInput.value = '';
+    }
     event.stopPropagation();
+  });
+  flashInput.addEventListener('compositionstart', () => {
+    if (mode === 'flash' && flash) {
+      flash.composing = true;
+      writeState('flash-type');
+    }
   });
   flashInput.addEventListener('compositionend', event => {
-    if (mode !== 'flash') flashInput.value = '';
+    if (mode === 'flash' && flash) {
+      flash.composing = false;
+      syncFlashQuery(event, true);
+    } else {
+      flashInput.value = '';
+      flash.composing = false;
+    }
     event.stopPropagation();
   });
-  flashInput.addEventListener('keydown', event => event.stopPropagation());
+  flashInput.addEventListener('keydown', event => {
+    if (isImeToggleKey(event)) return;
+    event.stopPropagation();
+  });
+  window.addEventListener('keyup', event => {
+    if (mode !== 'flash' || !flash || !flash.entryCode) return;
+    if (event.code !== flash.entryCode) return;
+    flash.entryCode = '';
+    if (!isLoneJamo(flashInput.value)) return;
+    flashInput.value = '';
+    flash.query = '';
+    refreshFlash();
+    writeState('flash-type');
+  }, true);
   flashInput.addEventListener('focusout', () => {
     scheduleSinkFocus();
     window.setTimeout(() => {
@@ -1451,6 +1691,7 @@
 
   function onKeydown(event) {
     if (!enabled || event.defaultPrevented || event.altKey || event.metaKey) return;
+    lastKeyCode = event.code || '';
     if ((event.key === 'Escape' || event.code === 'Escape') &&
         host.shadowRoot.activeElement !== flashInput && isEditable()) {
       const active = document.activeElement;
@@ -1727,6 +1968,7 @@
 
   window.addEventListener('keydown', onKeydown, true);
   window.addEventListener('click', onClick, true);
+  window.addEventListener('click', scheduleModalCheck, true);
   window.addEventListener('message', event => {
     if (event.source !== window || event.data?.type !== 'vimflash:get-state') return;
     let state = lastState;
@@ -1747,6 +1989,9 @@
       closeJumpPanel();
       clearFlashInput();
       setMode('normal');
+      if (host.parentNode !== document.documentElement) document.documentElement.append(host);
+      if (typeof indexer.setRoot === 'function' && modalElement) indexer.setRoot(document.body);
+      modalElement = null;
       indexer.setEnabled(false);
       writeState('toggle');
     } else {
@@ -1754,6 +1999,7 @@
       indexer.rebuild();
       focusSink();
       writeState('toggle');
+      scheduleModalCheck();
     }
   }
 
