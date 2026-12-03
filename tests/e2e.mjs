@@ -929,6 +929,9 @@ try {
     await page.waitForTimeout(450);
     const t2 = await page.evaluate(() => document.getElementById('scroll-box').scrollTop);
     assert(Math.abs(t2 - t0) < 20, `Ctrl+u box.scrollTop ${t1} -> ${t2}`);
+    // move to a row with enough content above/below before zz/zt/zb
+    await rows.nth(19).click();
+    await waitState((s) => s.cursor.text.includes('tree row 20 alpha'), 3000, 'click lower row');
     // zz/zt/zb relative to the 200px box
     await key('z'); await key('z');
     await page.waitForTimeout(350);

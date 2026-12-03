@@ -1471,7 +1471,7 @@
       syncFlashQuery(event, true);
     } else {
       flashInput.value = '';
-      flash.composing = false;
+      if (flash) flash.composing = false;
     }
     event.stopPropagation();
   });
