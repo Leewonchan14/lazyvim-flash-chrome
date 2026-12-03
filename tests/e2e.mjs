@@ -903,6 +903,202 @@ try {
       `anchor jump -> ${JSON.stringify(s.cursor.char)} ${JSON.stringify(s.cursor.text)}`);
   });
 
+  await step('T34 Ctrl+d/u scroll the container under the cursor', async () => {
+    await boot();
+    await page.evaluate(() => {
+      const box = document.getElementById('scroll-box');
+      box.style.left = 'auto';
+      box.style.right = '8px';
+    });
+    await page.waitForTimeout(450);
+    const rows = page.locator('#scroll-box .scroll-row');
+    await rows.nth(2).click();
+    await waitState((s) => s.cursor.text.includes('tree row 3 alpha'), 3000, 'click scroll row');
+    const y0 = await page.evaluate(() => window.scrollY);
+    const t0 = await page.evaluate(() => document.getElementById('scroll-box').scrollTop);
+    await key('Control+d');
+    await page.waitForTimeout(450);
+    const t1 = await page.evaluate(() => document.getElementById('scroll-box').scrollTop);
+    const y1 = await page.evaluate(() => window.scrollY);
+    assert(t1 > t0 + 50, `Ctrl+d box.scrollTop ${t0} -> ${t1}`);
+    assert(y1 === y0, `Ctrl+d moved the window: ${y0} -> ${y1}`);
+    let s = await state();
+    assert(s.cursor.rect.x > 1000 && s.cursor.rect.y > 0 && s.cursor.rect.y < 220,
+      `cursor left the box: ${JSON.stringify(s.cursor.rect)}`);
+    await key('Control+u');
+    await page.waitForTimeout(450);
+    const t2 = await page.evaluate(() => document.getElementById('scroll-box').scrollTop);
+    assert(Math.abs(t2 - t0) < 20, `Ctrl+u box.scrollTop ${t1} -> ${t2}`);
+    // zz/zt/zb relative to the 200px box
+    await key('z'); await key('z');
+    await page.waitForTimeout(350);
+    s = await state();
+    const cy = s.cursor.rect.y + s.cursor.rect.height / 2;
+    assert(near(cy, 108, 70), `zz cursor y=${cy} (box center ~108)`);
+    await key('z'); await key('t');
+    await page.waitForTimeout(350);
+    s = await state();
+    assert(s.cursor.rect.y < 50, `zt y=${s.cursor.rect.y}`);
+    await key('z'); await key('b');
+    await page.waitForTimeout(350);
+    s = await state();
+    assert(s.cursor.rect.y > 160, `zb y=${s.cursor.rect.y}`);
+    // clipped rows must not be searchable
+    await page.evaluate(() => { document.getElementById('scroll-box').scrollTop = 0; });
+    await page.waitForTimeout(500);
+    await key('s');
+    await page.waitForTimeout(150);
+    await page.keyboard.type('tree row 20 alpha', { delay: 35 });
+    s = await waitState((s) => s.flash && s.flash.query === 'tree row 20 alpha', 3000, 'clipped row query');
+    assert(s.flash.matchCount === 0 && s.flash.hints.length === 0,
+      `clipped row was indexed: ${s.flash.matchCount} matches`);
+    await key('Escape');
+    await key('s');
+    await page.waitForTimeout(150);
+    await page.keyboard.type('tree row 3 alpha', { delay: 35 });
+    s = await waitState((s) => s.flash && s.flash.query === 'tree row 3 alpha', 3000, 'visible row query');
+    assert(s.flash.matchCount >= 1, `visible row matchCount ${s.flash.matchCount}`);
+    await key('Escape');
+  });
+
+  await step('T35 Korean IME entry/toggle matrix', async () => {
+    const cdp = await context.newCDPSession(page);
+    // 1) entry while composing ㄴ: must not leak the jamo into flash query
+    await boot();
+    assert((await activeEl()) === 'shadow:flash-input', 'sink not focused');
+    await cdp.send('Input.imeSetComposition', { text: 'ㄴ', selectionStart: 1, selectionEnd: 1 });
+    await page.waitForTimeout(120);
+    await key('s');
+    await waitState((s) => s.mode === 'flash', 2000, 'flash entry while composing');
+    await cdp.send('Input.insertText', { text: 'ㄴ' });
+    await page.waitForTimeout(300);
+    let s = await state();
+    assert(s.flash && s.flash.query === '', `entry jamo leaked: ${JSON.stringify(s.flash && s.flash.query)}`);
+    await key('Escape');
+    // 2) lone jamo typed inside flash is discarded
+    await boot();
+    await key('s');
+    await waitState((s) => s.mode === 'flash', 2000, 'flash for jamo');
+    await cdp.send('Input.imeSetComposition', { text: 'ㄴ', selectionStart: 1, selectionEnd: 1 });
+    await page.waitForTimeout(120);
+    await cdp.send('Input.insertText', { text: 'ㄴ' });
+    await page.waitForTimeout(300);
+    s = await state();
+    assert(s.flash && s.flash.query === '', `lone jamo stuck: ${JSON.stringify(s.flash && s.flash.query)}`);
+    await key('Escape');
+    // 3) real Korean composition updates query live and matches
+    await boot();
+    await page.locator('#p-ko').scrollIntoViewIfNeeded();
+    await page.waitForTimeout(400);
+    await page.locator('#p-ko').click({ position: { x: 4, y: 10 } });
+    await waitState((s) => s.cursor.text.includes('플래시 한글'), 3000, 'click Korean p');
+    await key('s');
+    await waitState((s) => s.mode === 'flash', 2000, 'flash Korean');
+    for (const text of ['플', '플래', '플래시']) {
+      await cdp.send('Input.imeSetComposition', {
+        text, selectionStart: text.length, selectionEnd: text.length,
+      });
+      await page.waitForTimeout(180);
+      s = await state();
+      assert(s.flash && s.flash.query === text, `composition ${text} -> ${JSON.stringify(s.flash && s.flash.query)}`);
+    }
+    await cdp.send('Input.insertText', { text: '플래시' });
+    s = await waitState((s) => s.flash && s.flash.query === '플래시' && s.flash.matchCount === 2, 3000, 'Korean match');
+    assert(s.flash.hints.length === 2, `Korean hints ${s.flash.hints.length}`);
+    await key(s.flash.hints[0].label);
+    s = await waitState((s) => s.mode === 'normal', 2000, 'Korean jump');
+    assert(s.cursor.text.includes('플래시'), `Korean jump line ${JSON.stringify(s.cursor.text)}`);
+    // 4) Escape during composition leaves no residue and re-entry starts empty
+    await boot();
+    await page.locator('#p-ko').scrollIntoViewIfNeeded();
+    await page.waitForTimeout(400);
+    await page.locator('#p-ko').click({ position: { x: 4, y: 10 } });
+    await waitState((s) => s.cursor.text.includes('플래시 한글'), 3000, 'Korean p again');
+    await key('s');
+    await waitState((s) => s.mode === 'flash', 2000, 'flash comp escape');
+    await cdp.send('Input.imeSetComposition', { text: '플', selectionStart: 1, selectionEnd: 1 });
+    await page.waitForTimeout(150);
+    await key('Escape');
+    s = await waitState((s) => s.mode === 'normal', 2000, 'escape composition');
+    const value = await page.evaluate(() =>
+      document.getElementById('lazyvim-flash-host').shadowRoot.getElementById('flash-input').value);
+    assert(value === '', `input value after escape ${JSON.stringify(value)}`);
+    await key('s');
+    s = await waitState((s) => s.mode === 'flash', 2000, 're-enter flash');
+    assert(s.flash.query === '', `re-entry query ${JSON.stringify(s.flash.query)}`);
+    await key('Escape');
+    // 5) IME toggle keys must not be swallowed and must leave no query residue
+    await boot();
+    await key('s');
+    await waitState((s) => s.mode === 'flash', 2000, 'flash for IME keys');
+    for (const k of [
+      { key: 'HangulMode', code: 'Lang1', vk: 21 },
+      { key: 'Process', code: 'Lang1', vk: 21 },
+      { key: 'Alt', code: 'AltRight', vk: 225 },
+    ]) {
+      await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: k.key, code: k.code, windowsVirtualKeyCode: k.vk, nativeVirtualKeyCode: k.vk });
+      await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: k.key, code: k.code, windowsVirtualKeyCode: k.vk, nativeVirtualKeyCode: k.vk });
+      await page.waitForTimeout(100);
+    }
+    s = await state();
+    assert(s.mode === 'flash' && s.flash.query === '', `IME keys changed state: ${JSON.stringify(s.flash)}`);
+    assert((await activeEl()) === 'shadow:flash-input', 'IME keys stole sink focus');
+    await key('Escape');
+    // 6) normal-mode composition is cleared, vim keys still work
+    await boot();
+    await cdp.send('Input.imeSetComposition', { text: 'ㄴ', selectionStart: 1, selectionEnd: 1 });
+    await page.waitForTimeout(120);
+    await cdp.send('Input.insertText', { text: 'ㄴ' });
+    await page.waitForTimeout(250);
+    const normalValue = await page.evaluate(() =>
+      document.getElementById('lazyvim-flash-host').shadowRoot.getElementById('flash-input').value);
+    assert(normalValue === '', `normal mode kept text ${JSON.stringify(normalValue)}`);
+    const line0 = (await state()).cursor.lineIndex;
+    await key('j');
+    assert((await state()).cursor.lineIndex !== line0, 'vim keys broken after normal composition');
+    await cdp.detach();
+  });
+
+  await step('T36 flash works inside a focus-trapped modal', async () => {
+    await boot();
+    await page.locator('#open-test-modal').click();
+    await page.waitForTimeout(600);
+    let a = await activeEl();
+    assert(a === 'shadow:flash-input', `modal autofocus stole the sink: ${a}`);
+    let s = await state();
+    assert(s.mode === 'normal', `mode after modal open ${s.mode}`);
+    assert(s.cursor.text.includes('modal') || s.cursor.text.includes('test modal heading'),
+      `cursor not in modal: ${JSON.stringify(s.cursor.text)}`);
+    await key('s');
+    await waitState((s) => s.mode === 'flash', 3000, 'modal flash');
+    await page.keyboard.type('modal alpha', { delay: 45 });
+    s = await waitState((s) => s.flash && s.flash.query === 'modal alpha' && s.flash.hints.length >= 1, 3000, 'modal query');
+    assert(s.flash.matchCount >= 1, `modal matchCount ${s.flash.matchCount}`);
+    await page.screenshot({ path: path.join(ART, 'v4-modal-flash.png') });
+    await key(s.flash.hints[0].label);
+    s = await waitState((s) => s.mode === 'normal', 3000, 'modal jump');
+    assert(s.cursor.text.includes('modal'), `modal jump line ${JSON.stringify(s.cursor.text)}`);
+    // focus the modal input, then Escape must return to the sink despite the focus trap
+    await page.locator('#modal-input').click();
+    await page.waitForTimeout(150);
+    a = await activeEl();
+    assert(a === 'modal-input', `modal input did not take focus: ${a}`);
+    await key('Escape');
+    await page.waitForTimeout(350);
+    a = await activeEl();
+    assert(a === 'shadow:flash-input', `Escape in modal input failed: ${a}`);
+    await key('s');
+    await waitState((s) => s.mode === 'flash', 2000, 'flash after modal escape');
+    await key('Escape');
+    await page.locator('#close-test-modal').click();
+    await page.waitForTimeout(500);
+    a = await activeEl();
+    assert(a === 'shadow:flash-input', `sink not focused after modal close: ${a}`);
+    const line0 = (await state()).cursor.lineIndex;
+    await key('j');
+    assert((await state()).cursor.lineIndex !== line0, 'vim keys broken after modal close');
+  });
+
   // ---------------------------------------------------------------- T10 popup toggle
   await step('T10 popup toggle disables and re-enables the extension live', async () => {
     await boot();
