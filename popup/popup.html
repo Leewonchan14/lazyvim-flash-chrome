@@ -22,13 +22,20 @@
     <section aria-label="Keymap">
       <h2>Keymap</h2>
       <dl>
-        <div><dt>h j k l</dt><dd>Move</dd></div>
-        <div><dt>w / b</dt><dd>Word start</dd></div>
-        <div><dt>0 / $ / M</dt><dd>Line start / end / screen center</dd></div>
-        <div><dt>Ctrl+d / Ctrl+u</dt><dd>Half-page scroll</dd></div>
-        <div><dt>v … y</dt><dd>Select and copy</dd></div>
-        <div><dt>s … label</dt><dd>Flash jump</dd></div>
-        <div><dt>Esc</dt><dd>Return to normal</dd></div>
+        <div><dt>h j k l</dt><dd>Character / visual-line motion</dd></div>
+        <div><dt>w b e ge · W B E gE</dt><dd>Word / WORD</dd></div>
+        <div><dt>0 ^ $ · g_</dt><dd>Line start, first non-space, end</dd></div>
+        <div><dt>gg G · H M L</dt><dd>Indexed line / visible line</dd></div>
+        <div><dt>3j · 3w · 3G</dt><dd>Counts; indexed target line</dd></div>
+        <div><dt>f F t T · ; ,</dt><dd>Find / repeat character</dd></div>
+        <div><dt>% · { } · ( )</dt><dd>Bracket / block / sentence</dd></div>
+        <div><dt>* # · n N</dt><dd>Word search / repeat</dd></div>
+        <div><dt>ma · 'a · `a</dt><dd>Set mark / jump to mark</dd></div>
+        <div><dt>Ctrl+d/u · f/b · e/y</dt><dd>Half / full page / line scroll</dd></div>
+        <div><dt>zz · zt · zb</dt><dd>Center / top / bottom</dd></div>
+        <div><dt>v · V · o · y/Y</dt><dd>Char / line selection, swap, copy</dd></div>
+        <div><dt>s or / · query · label</dt><dd>Flash jump; Hangul IME supported</dd></div>
+        <div><dt>Ctrl+o/i · Esc</dt><dd>Jump list / cancel</dd></div>
       </dl>
     </section>
     <footer>Version 0.1.0</footer>

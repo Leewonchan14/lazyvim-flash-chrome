@@ -3,12 +3,17 @@
 
   const HOST_ID = 'lazyvim-flash-host';
   const VERSION = '0.1.0';
-  const CODE_ACTIONS = Object.freeze({
-    KeyH: 'h', KeyJ: 'j', KeyK: 'k', KeyL: 'l',
-    KeyW: 'w', KeyB: 'b', KeyM: 'M', KeyV: 'v', KeyS: 's',
-    Digit0: '0', Digit1: '1', Digit2: '2', Digit3: '3', Digit4: '4',
-    Digit5: '5', Digit6: '6', Digit7: '7', Digit8: '8', Digit9: '9'
-  });
+  const MAX_COUNT = 999;
+  const MAX_QUERY = 40;
+  const MAX_JUMPS = 50;
+  const COUNTABLE_MOTIONS = new Set([
+    'h', 'j', 'k', 'l', 'w', 'W', 'b', 'B', 'e', 'E', 'ge', 'gE',
+    'G', '{', '}', '*', '#', 'n', 'N'
+  ]);
+  const REPEATED_MOTIONS = new Set([
+    'h', 'j', 'k', 'l', 'w', 'W', 'b', 'B', 'e', 'E', 'ge', 'gE', '{', '}'
+  ]);
+  const SYMBOL_ACTIONS = new Set(['$', '^', '_', '%', '#', '*', '{', '}', '(', ')', ';', ',', "'", '`', '/']);
   const bootWindow = window;
   if (bootWindow.__vimflashBooted) return;
   if (document.getElementById(HOST_ID)) {
@@ -20,6 +25,7 @@
   const host = document.createElement('lazyvim-flash-host');
   host.id = HOST_ID;
   const renderer = root.Renderer.create(host);
+  const flashInput = renderer.flashInput;
   document.documentElement.append(host);
 
   let enabled = true;
@@ -35,6 +41,14 @@
   let desiredX = null;
   let visualAnchor = null;
   let flash = null;
+  let pending = '';
+  let pendingPrefix = '';
+  let countDigits = '';
+  let lastFind = null;
+  let lastSearch = null;
+  const marks = new Map();
+  const jumpBack = [];
+  const jumpForward = [];
   let toastText = '';
   let toastTimer = 0;
   let lastState = null;
@@ -45,7 +59,6 @@
     flashQuery: '',
     matchCount: 0
   };
-
   const indexer = new root.Indexer();
 
   function editableElement(element) {
@@ -55,6 +68,7 @@
   }
 
   function isEditable() {
+    if (host.shadowRoot.activeElement === flashInput) return false;
     if (document.designMode && document.designMode.toLowerCase() === 'on') return true;
     return editableElement(document.activeElement);
   }
@@ -67,6 +81,15 @@
       element = element.parentElement;
     }
     return false;
+  }
+
+  function isVisualActive() {
+    return mode === 'visual' || mode === 'visual-line' ||
+      (mode === 'flash' && (flash?.returnMode === 'visual' || flash?.returnMode === 'visual-line'));
+  }
+
+  function visualLinewise() {
+    return mode === 'visual-line' || (mode === 'flash' && flash?.returnMode === 'visual-line');
   }
 
   function cursorRect() {
@@ -83,13 +106,18 @@
     };
   }
 
-  function getVisualSelection() {
-    return mode === 'visual' ? root.Visual.selection(indexer, visualAnchor, cursorChar) : null;
+  function getVisualSelection(forceLinewise = false) {
+    if (!isVisualActive()) return null;
+    return root.Visual.selection(indexer, visualAnchor, cursorChar, forceLinewise || visualLinewise());
   }
 
   function refreshFlash() {
     if (!flash) return;
-    flash.results = root.Flash.match(indexer, flash.query, flash.anchor?.absIndex ?? cursorChar?.absIndex ?? 0);
+    flash.results = root.Flash.match(
+      indexer,
+      flash.query,
+      flash.anchor?.absIndex ?? cursorChar?.absIndex ?? 0
+    );
   }
 
   function stateObject() {
@@ -131,6 +159,7 @@
       version: VERSION,
       enabled,
       mode,
+      pending,
       lastAction,
       index: { lines: indexer.lines.length, chars: indexer.chars.length, viewportOnly: true },
       cursor: {
@@ -139,20 +168,27 @@
         lineIndex: cursorChar?.lineIndex ?? -1,
         charIndex: cursorChar?.charIndex ?? -1,
         absIndex: cursorChar?.absIndex ?? -1,
-        text: line?.text ?? ''
+        text: line?.text.slice(0, 512) ?? '',
+        textLength: line?.text.length ?? 0
       },
       flash: flash ? {
         query: flash.query,
         matchCount: flash.results.matchCount,
+        returnMode: flash.returnMode,
         hints
       } : null,
       visual: selection ? {
         anchorAbs: visualAnchor?.absIndex ?? -1,
         span: selection.span,
+        linewise: selection.linewise,
         selectedText: selectedText.length <= 2000 ? selectedText : selectedText.slice(0, 2000),
         selectedTextLength: selectedText.length,
         selectedTextTruncated: selectedText.length > 2000
-      } : null
+      } : null,
+      lastSearch: lastSearch ? { text: lastSearch.text, kind: lastSearch.kind } : null,
+      marks: marks.size,
+      jumpBack: jumpBack.length,
+      jumpForward: jumpForward.length
     };
   }
 
@@ -166,6 +202,7 @@
     renderer.render({
       enabled,
       mode,
+      visualActive: Boolean(renderCache.selectionRects.length),
       cursorRect: cursorRect(),
       editable: isEditable(),
       selectionRects: renderCache.selectionRects,
@@ -175,6 +212,10 @@
       matchCount: renderCache.matchCount,
       toastText
     });
+  }
+
+  function nearestOnScreen(x, y, maxDistance = Infinity, live = false) {
+    return root.Cursor.nearest(indexer, x, y, maxDistance, true, live);
   }
 
   function render() {
@@ -203,14 +244,11 @@
     renderer.updateCursor({
       enabled,
       mode,
+      visualActive: isVisualActive(),
       cursorRect: cursorRect(),
       editable: isEditable()
     });
     requestAnimationFrame(render);
-  }
-
-  function nearestOnScreen(x, y, maxDistance = Infinity, live = false) {
-    return root.Cursor.nearest(indexer, x, y, maxDistance, true, live);
   }
 
   function onIndexRebuild() {
@@ -234,7 +272,7 @@
       };
     }
 
-    visualAnchor = root.Cursor.find(indexer, oldAnchorKey) || (mode === 'visual' ? cursorChar : null);
+    visualAnchor = root.Cursor.find(indexer, oldAnchorKey) || (isVisualActive() ? cursorChar : null);
     if (flash) {
       flash.anchor = root.Cursor.find(indexer, oldFlashKey) || cursorChar;
       refreshFlash();
@@ -263,6 +301,16 @@
       flash = null;
       desiredX = null;
     }
+  }
+
+  function clearParser() {
+    pending = '';
+    pendingPrefix = '';
+    countDigits = '';
+  }
+
+  function currentCount() {
+    return countDigits ? Number(countDigits) : 1;
   }
 
   function scrollInstant(left, top) {
@@ -298,33 +346,128 @@
     ensureVisible();
   }
 
+  function resolveStoredKey(key) {
+    if (!key || !key.node || !key.node.isConnected) return null;
+    let ch = root.Cursor.find(indexer, key);
+    if (ch) return ch;
+    try {
+      const r = document.createRange();
+      r.setStart(key.node, key.start);
+      r.setEnd(key.node, Math.min(key.start + 1, key.node.nodeValue.length));
+      const rect = r.getBoundingClientRect();
+      window.scrollTo({
+        left: Math.max(0, rect.left + window.scrollX - window.innerWidth / 2),
+        top: Math.max(0, rect.top + window.scrollY - window.innerHeight / 2),
+        behavior: 'instant'
+      });
+      indexer.rebuild();
+    } catch (_) { return null; }
+    return root.Cursor.find(indexer, key) ||
+      root.Cursor.nearest(indexer, window.innerWidth / 2, window.innerHeight / 2, 300) || null;
+  }
+
+  function pushJump(key = root.Cursor.keyFor(cursorChar)) {
+    if (!key) return;
+    jumpBack.push(key);
+    if (jumpBack.length > MAX_JUMPS) jumpBack.shift();
+    jumpForward.length = 0;
+  }
+
+  function jumpListMove(backward) {
+    const source = backward ? jumpBack : jumpForward;
+    const destination = backward ? jumpForward : jumpBack;
+    const currentKey = root.Cursor.keyFor(cursorChar);
+    while (source.length) {
+      const key = source[source.length - 1];
+      const target = resolveStoredKey(key);
+      if (!target) {
+        source.pop();
+        continue;
+      }
+      source.pop();
+      if (currentKey) destination.push(currentKey);
+      if (destination.length > MAX_JUMPS) destination.shift();
+      setCursor(target);
+      writeState(backward ? 'jump-back' : 'jump-forward');
+      return true;
+    }
+    return false;
+  }
+
   function isWord(character) {
     return Boolean(character && /[\p{L}\p{N}_]/u.test(character.text));
   }
 
-  function isWordStart(position) {
-    const current = indexer.chars[position];
-    if (!isWord(current)) return false;
-    const previous = indexer.chars[position - 1];
-    return !previous || previous.lineIndex !== current.lineIndex || !isWord(previous);
+  function isSpace(character) {
+    return Boolean(character && /^\s+$/u.test(character.text));
   }
 
-  function moveWordForward() {
-    if (!cursorChar) return null;
-    for (let i = cursorChar.absIndex + 1; i < indexer.chars.length; i += 1) {
-      if (isWordStart(i)) return indexer.chars[i];
-    }
-    return null;
+  function wordClass(character, big = false) {
+    if (!character || isSpace(character)) return 'space';
+    if (big || isWord(character)) return 'word';
+    return 'punct';
   }
 
-  function moveWordBackward() {
+  function sameRun(first, second, big = false) {
+    return Boolean(first && second && first.blockKey === second.blockKey &&
+      wordClass(first, big) !== 'space' && wordClass(first, big) === wordClass(second, big));
+  }
+
+  function runStart(position, big = false) {
+    let i = position;
+    while (i > 0 && sameRun(indexer.chars[i - 1], indexer.chars[i], big)) i -= 1;
+    return i;
+  }
+
+  function runEnd(position, big = false) {
+    let i = position;
+    while (i + 1 < indexer.chars.length && sameRun(indexer.chars[i], indexer.chars[i + 1], big)) i += 1;
+    return i;
+  }
+
+  function moveWordForward(big = false) {
     if (!cursorChar) return null;
     let i = cursorChar.absIndex;
-    if (isWordStart(i)) i -= 1;
-    for (; i >= 0; i -= 1) {
-      if (isWordStart(i)) return indexer.chars[i];
+    if (!isSpace(indexer.chars[i])) i = runEnd(i, big) + 1;
+    while (i < indexer.chars.length && isSpace(indexer.chars[i])) i += 1;
+    return indexer.chars[i] || null;
+  }
+
+  function moveWordBackward(big = false) {
+    if (!cursorChar) return null;
+    let i = cursorChar.absIndex;
+    if (isSpace(indexer.chars[i])) {
+      while (i >= 0 && isSpace(indexer.chars[i])) i -= 1;
+    } else {
+      const start = runStart(i, big);
+      if (start === i) i -= 1;
+      else return indexer.chars[start];
     }
-    return null;
+    if (i < 0) return null;
+    while (i >= 0 && isSpace(indexer.chars[i])) i -= 1;
+    return i >= 0 ? indexer.chars[runStart(i, big)] : null;
+  }
+
+  function moveWordEnd(big = false) {
+    if (!cursorChar) return null;
+    let i = cursorChar.absIndex;
+    if (isSpace(indexer.chars[i])) {
+      while (i < indexer.chars.length && isSpace(indexer.chars[i])) i += 1;
+      if (i >= indexer.chars.length) return null;
+      return indexer.chars[runEnd(i, big)];
+    }
+    const end = runEnd(i, big);
+    if (end > i) return indexer.chars[end];
+    i = end + 1;
+    while (i < indexer.chars.length && isSpace(indexer.chars[i])) i += 1;
+    return i < indexer.chars.length ? indexer.chars[runEnd(i, big)] : null;
+  }
+
+  function movePreviousWordEnd(big = false) {
+    if (!cursorChar) return null;
+    let i = runStart(cursorChar.absIndex, big) - 1;
+    while (i >= 0 && isSpace(indexer.chars[i])) i -= 1;
+    return i >= 0 ? indexer.chars[runEnd(i, big)] : null;
   }
 
   function moveVertical(direction) {
@@ -335,7 +478,6 @@
     }
     const currentLine = indexer.lines[cursorChar.lineIndex];
     if (!currentLine) return null;
-
     let bestLine = null;
     let bestScore = Infinity;
     let bestVerticalGap = Infinity;
@@ -364,7 +506,6 @@
       }
     }
     if (!bestLine) return null;
-
     let nearest = bestLine.chars[0];
     let distance = Infinity;
     for (const candidate of bestLine.chars) {
@@ -378,66 +519,332 @@
     return nearest;
   }
 
-  function lineEdge(last) {
+  function lineEdge(last, nonSpace = false) {
     if (!cursorChar) return null;
     const line = indexer.lines[cursorChar.lineIndex];
     if (!line || !line.chars.length) return null;
-    return line.chars[last ? line.chars.length - 1 : 0];
+    if (!last && !nonSpace) return line.chars[0];
+    if (last && !nonSpace) return line.chars[line.chars.length - 1];
+    if (last) {
+      for (let i = line.chars.length - 1; i >= 0; i -= 1) {
+        if (!isSpace(line.chars[i])) return line.chars[i];
+      }
+      return line.chars[0];
+    }
+    return line.chars.find(character => !isSpace(character)) || line.chars[0];
   }
 
-  function moveToViewportCenter() {
-    return nearestOnScreen(window.innerWidth / 2, window.innerHeight / 2, Infinity, true);
+  function lineNearestX(line) {
+    if (!line?.chars.length) return null;
+    if (desiredX === null) {
+      const rect = root.Cursor.rectForChar(cursorChar);
+      desiredX = rect ? rect.left + rect.width / 2 : 0;
+    }
+    let nearest = line.chars[0];
+    let distance = Infinity;
+    for (const character of line.chars) {
+      const rect = root.Cursor.rectForChar(character) || character.rect;
+      const next = Math.abs(rect.left + rect.width / 2 - desiredX);
+      if (next < distance) {
+        nearest = character;
+        distance = next;
+      }
+    }
+    return nearest;
   }
 
-  function normalMotion(action) {
-    if (!cursorChar) return false;
-    let next = null;
+  function visibleLines() {
+    return indexer.lines.filter(line => line.bottom > 0 && line.top < window.innerHeight);
+  }
+
+  function moveViewportLine(action) {
+    const visible = visibleLines();
+    if (!visible.length) return null;
+    let target;
+    if (action === 'H') {
+      const full = visible.filter(line => line.top >= 0 && line.bottom <= window.innerHeight);
+      target = (full.length ? full : visible)[0];
+    } else if (action === 'L') {
+      const full = visible.filter(line => line.top >= 0 && line.bottom <= window.innerHeight);
+      const candidates = full.length ? full : visible;
+      target = candidates[candidates.length - 1];
+    } else {
+      const center = window.innerHeight / 2;
+      target = visible.reduce((best, line) =>
+        Math.abs((line.top + line.bottom) / 2 - center) < Math.abs((best.top + best.bottom) / 2 - center)
+          ? line : best, visible[0]);
+    }
+    return lineNearestX(target);
+  }
+
+  function lineByNumber(number) {
+    if (!indexer.lines.length) return null;
+    const line = indexer.lines[Math.max(0, Math.min(indexer.lines.length - 1, number))];
+    return line?.chars[0] || null;
+  }
+
+  function moveBlock(direction) {
+    if (!cursorChar) return null;
+    const lineIndex = cursorChar.lineIndex;
+    const key = indexer.lines[lineIndex]?.blockKey;
+    if (direction > 0) {
+      let i = lineIndex + 1;
+      while (i < indexer.lines.length && indexer.lines[i].blockKey === key) i += 1;
+      return indexer.lines[i]?.chars[0] || null;
+    }
+    let i = lineIndex;
+    while (i >= 0 && indexer.lines[i].blockKey === key) i -= 1;
+    if (i < 0) return null;
+    const previousKey = indexer.lines[i].blockKey;
+    while (i > 0 && indexer.lines[i - 1].blockKey === previousKey) i -= 1;
+    return indexer.lines[i]?.chars[0] || null;
+  }
+
+  function sentenceStarts() {
+    const chars = indexer.chars;
+    if (!chars.length) return [];
+    const starts = [];
+    let first = 0;
+    while (first < chars.length && isSpace(chars[first])) first += 1;
+    if (first < chars.length) starts.push(first);
+    for (let i = 0; i < chars.length; i += 1) {
+      if (!/[.!?]/u.test(chars[i].text)) continue;
+      const next = chars[i + 1];
+      if (next && next.lineIndex === chars[i].lineIndex && !isSpace(next)) continue;
+      let start = i + 1;
+      while (start < chars.length && isSpace(chars[start])) start += 1;
+      if (start < chars.length && starts[starts.length - 1] !== start) starts.push(start);
+    }
+    return starts;
+  }
+
+  function moveSentence(direction) {
+    if (!cursorChar) return null;
+    const starts = sentenceStarts();
+    if (direction > 0) {
+      const position = starts.find(start => start > cursorChar.absIndex);
+      return position === undefined ? null : indexer.chars[position];
+    }
+    let currentSentence = -1;
+    for (let i = 0; i < starts.length && starts[i] <= cursorChar.absIndex; i += 1) currentSentence = i;
+    return currentSentence > 0 ? indexer.chars[starts[currentSentence - 1]] : null;
+  }
+
+  const BRACKET_OPEN = new Map([['(', ')'], ['[', ']'], ['{', '}']]);
+  const BRACKET_CLOSE = new Map([[')', '('], [']', '['], ['}', '{']]);
+
+  function findBracketMatch() {
+    if (!cursorChar) return null;
+    let start = cursorChar.absIndex;
+    let char = indexer.chars[start]?.text;
+    if (!BRACKET_OPEN.has(char) && !BRACKET_CLOSE.has(char)) {
+      const line = indexer.lines[cursorChar.lineIndex];
+      const found = line?.chars.slice(cursorChar.charIndex + 1).find(item =>
+        BRACKET_OPEN.has(item.text) || BRACKET_CLOSE.has(item.text));
+      if (!found) return null;
+      start = found.absIndex;
+      char = found.text;
+    }
+    const forward = BRACKET_OPEN.has(char);
+    const stack = [forward ? BRACKET_OPEN.get(char) : BRACKET_CLOSE.get(char)];
+    for (let i = start + (forward ? 1 : -1); i >= 0 && i < indexer.chars.length; i += forward ? 1 : -1) {
+      const next = indexer.chars[i].text;
+      if (forward) {
+        if (BRACKET_OPEN.has(next)) stack.push(BRACKET_OPEN.get(next));
+        else if (BRACKET_CLOSE.has(next) && next === stack[stack.length - 1]) {
+          stack.pop();
+          if (!stack.length) return indexer.chars[i];
+        }
+      } else {
+        if (BRACKET_CLOSE.has(next)) stack.push(BRACKET_CLOSE.get(next));
+        else if (BRACKET_OPEN.has(next) && next === stack[stack.length - 1]) {
+          stack.pop();
+          if (!stack.length) return indexer.chars[i];
+        }
+      }
+    }
+    return null;
+  }
+
+  function findCharOnLine(character, direction, till, count) {
+    if (!cursorChar || !character) return null;
+    const line = indexer.lines[cursorChar.lineIndex];
+    if (!line) return null;
+    let position = cursorChar.charIndex;
+    let found = null;
+    for (let n = 0; n < count; n += 1) {
+      found = null;
+      for (let i = position + direction; i >= 0 && i < line.chars.length; i += direction) {
+        if (line.chars[i].text === character) {
+          found = i;
+          break;
+        }
+      }
+      if (found === null) return null;
+      position = found;
+    }
+    const destination = position + (till ? -direction : 0);
+    return line.chars[destination] || null;
+  }
+
+  function applyJump(target, action, resetDesiredX = true) {
+    if (target && target !== cursorChar) {
+      pushJump();
+      setCursor(target, resetDesiredX);
+    }
+    writeState(action || 'jump');
+    return true;
+  }
+
+  function repeatMotion(action, count) {
+    if (!cursorChar) return;
+    let moved = false;
+    let jumpPushed = false;
+    for (let i = 0; i < count; i += 1) {
+      let next = null;
+      switch (action) {
+        case 'h': next = indexer.chars[cursorChar.absIndex - 1] || null; break;
+        case 'l': next = indexer.chars[cursorChar.absIndex + 1] || null; break;
+        case 'j': next = moveVertical(1); break;
+        case 'k': next = moveVertical(-1); break;
+        case 'w': next = moveWordForward(); break;
+        case 'W': next = moveWordForward(true); break;
+        case 'b': next = moveWordBackward(); break;
+        case 'B': next = moveWordBackward(true); break;
+        case 'e': next = moveWordEnd(); break;
+        case 'E': next = moveWordEnd(true); break;
+        case 'ge': next = movePreviousWordEnd(); break;
+        case 'gE': next = movePreviousWordEnd(true); break;
+        case '}': next = moveBlock(1); break;
+        case '{': next = moveBlock(-1); break;
+      }
+      if (!next || next === cursorChar) break;
+      if ((action === '{' || action === '}') && !jumpPushed) {
+        pushJump();
+        jumpPushed = true;
+      }
+      cursorChar = next;
+      moved = true;
+    }
+    if (moved) {
+      if (action !== 'j' && action !== 'k') desiredX = null;
+      ensureVisible();
+    }
+    writeState('move');
+  }
+
+  function normalMotion(action, count = 1, hasCount = Boolean(countDigits)) {
+    if (REPEATED_MOTIONS.has(action)) {
+      repeatMotion(action, count);
+      return true;
+    }
+    let target = null;
+    let originKey = null;
     switch (action) {
-      case 'h': next = indexer.chars[cursorChar.absIndex - 1] || null; break;
-      case 'l': next = indexer.chars[cursorChar.absIndex + 1] || null; break;
-      case 'j': next = moveVertical(1); break;
-      case 'k': next = moveVertical(-1); break;
-      case 'w': next = moveWordForward(); break;
-      case 'b': next = moveWordBackward(); break;
-      case '0': next = lineEdge(false); break;
-      case '$': next = lineEdge(true); break;
-      case 'M': next = moveToViewportCenter(); break;
+      case '0': target = lineEdge(false); break;
+      case '^': target = lineEdge(false, true); break;
+      case '$': target = lineEdge(true); break;
+      case 'g_': target = lineEdge(true, true); break;
+      case 'gg':
+        if (hasCount) target = lineByNumber(count - 1);
+        else {
+          originKey = root.Cursor.keyFor(cursorChar);
+          window.scrollTo({ top: 0, behavior: 'instant' });
+          indexer.rebuild();
+          target = lineByNumber(0);
+        }
+        break;
+      case 'G':
+        if (hasCount) target = lineByNumber(count - 1);
+        else {
+          originKey = root.Cursor.keyFor(cursorChar);
+          window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' });
+          indexer.rebuild();
+          target = lineByNumber(indexer.lines.length - 1);
+        }
+        break;
+      case 'H': case 'M': case 'L': target = moveViewportLine(action); break;
+      case '(': case ')': case '%':
+        break;
       default: return false;
     }
-    if (next) setCursor(next, action !== 'j' && action !== 'k');
+    if (['gg', 'G'].includes(action) && !hasCount) {
+      if (target && target !== cursorChar) {
+        pushJump(originKey);
+        setCursor(target);
+      }
+      writeState('move');
+      return true;
+    }
+    if (action === '(' || action === ')') return applyJump(moveSentence(action === ')' ? 1 : -1), 'move');
+    if (action === '%') return applyJump(findBracketMatch(), 'move');
+    if (['H', 'M', 'L'].includes(action)) return applyJump(target, 'move', false);
+    if (['gg', 'G'].includes(action)) return applyJump(target, 'move');
+    if (target) setCursor(target);
     writeState('move');
     return true;
   }
 
-  function scrollHalfPage(direction) {
+  function scrollAndReanchor(delta, keepCharacter) {
     const before = cursorRect();
     const point = { x: before.left + before.width / 2, y: before.top + before.height / 2 };
-    scrollInstant(0, direction * window.innerHeight / 2);
+    const key = root.Cursor.keyFor(cursorChar);
+    scrollInstant(0, delta);
     indexer.rebuild();
-    cursorChar = nearestOnScreen(point.x, point.y, 200) || nearestOnScreen(point.x, point.y) || cursorChar;
+    if (keepCharacter) {
+      const same = root.Cursor.find(indexer, key);
+      const rect = root.Cursor.rectForChar(same);
+      if (same && rect && rect.right >= 0 && rect.left <= window.innerWidth &&
+          rect.bottom >= 0 && rect.top <= window.innerHeight) {
+        cursorChar = same;
+      } else {
+        cursorChar = nearestOnScreen(point.x, point.y, 200) || nearestOnScreen(point.x, point.y) || same || cursorChar;
+      }
+    } else {
+      cursorChar = nearestOnScreen(point.x, point.y, 200) || nearestOnScreen(point.x, point.y) || cursorChar;
+    }
     desiredX = null;
     ensureVisible();
     writeState('scroll');
   }
 
-  function exitToNormal(action) {
+  function scrollHalfPage(direction, count = 1) {
+    scrollAndReanchor(direction * window.innerHeight / 2 * count, false);
+  }
+
+  function scrollFullPage(direction, count = 1) {
+    const line = cursorChar ? indexer.lines[cursorChar.lineIndex] : null;
+    const lineHeight = line?.height || 18;
+    scrollAndReanchor(direction * Math.max(0, window.innerHeight - 2 * lineHeight) * count, false);
+  }
+
+  function scrollLine(direction, count = 1) {
+    const line = cursorChar ? indexer.lines[cursorChar.lineIndex] : null;
+    scrollAndReanchor(direction * (line?.height || 18) * count, true);
+  }
+
+  function scrollCursorLine(alignment) {
+    const line = cursorChar ? indexer.lines[cursorChar.lineIndex] : null;
+    if (!line) return;
+    const delta = alignment === 'center'
+      ? (line.top + line.bottom) / 2 - window.innerHeight / 2
+      : alignment === 'top' ? line.top : line.bottom - window.innerHeight;
+    if (delta) {
+      const key = root.Cursor.keyFor(cursorChar);
+      scrollInstant(0, delta);
+      indexer.rebuild();
+      cursorChar = root.Cursor.find(indexer, key) || cursorChar;
+    }
+    writeState('scroll');
+  }
+
+  function copyVisual(forceLinewise = false) {
+    const selected = getVisualSelection(forceLinewise);
+    const text = selected?.text || '';
+    root.Visual.copy(text, host.shadowRoot);
     setMode('normal');
-    writeState(action || 'normal');
-  }
-
-  function enterVisual() {
-    if (!cursorChar) return;
-    visualAnchor = cursorChar;
-    setMode('visual');
-    writeState('visual-enter');
-  }
-
-  function enterFlash() {
-    if (!cursorChar) return;
-    flash = { query: '', anchor: cursorChar, results: { matches: [], hints: [], matchCount: 0 } };
-    setMode('flash');
-    refreshFlash();
-    writeState('flash-enter');
+    showToast('Copied ' + text.length + ' chars');
+    writeState('visual-copy');
   }
 
   function showToast(message) {
@@ -449,115 +856,482 @@
     }, 1200);
   }
 
-  function copyVisual() {
-    const selected = getVisualSelection();
-    const text = selected?.text || '';
-    root.Visual.copy(text, host.shadowRoot);
-    setMode('normal');
-    showToast('Copied ' + text.length + ' chars');
-    writeState('visual-copy');
+  function enterVisual(linewise = false) {
+    if (!cursorChar) return;
+    visualAnchor = cursorChar;
+    mode = linewise ? 'visual-line' : 'visual';
+    writeState('visual-enter');
   }
 
-  function flashKey(event) {
-    const key = event.key;
-    if (key === 'Escape') {
-      exitToNormal('flash-exit');
-    } else if (key === 'Backspace') {
-      flash.query = flash.query.slice(0, -1);
-      refreshFlash();
-      writeState('flash-type');
-    } else if (key === 'Enter') {
-      const nearest = flash.results.matches.slice().sort((a, b) => a.distance - b.distance ||
-        a.char.absIndex - b.char.absIndex)[0];
-      if (nearest) jumpTo(nearest.char);
-      else writeState('flash-enter');
-    } else if (key?.length === 1 && !event.ctrlKey && !event.altKey && !event.metaKey) {
-      const label = flash.results.hints.find(item => item.label === key);
-      const withKey = flash.query.length < 40
-        ? root.Flash.match(indexer, flash.query + key, flash.anchor?.absIndex ?? cursorChar?.absIndex ?? 0)
-        : { matchCount: 0 };
-      if (label && withKey.matchCount === 0) {
-        jumpTo(label.match.char);
-      } else {
-        if (flash.query.length < 40) flash.query += key;
-        refreshFlash();
-        writeState('flash-type');
-      }
-    } else {
-      writeState('flash-type');
+  function enterFlash() {
+    if (!cursorChar || mode === 'flash') return;
+    const returnMode = mode;
+    flash = {
+      query: '',
+      anchor: cursorChar,
+      returnMode,
+      results: { matches: [], hints: [], matchCount: 0 }
+    };
+    mode = 'flash';
+    flashInput.value = '';
+    refreshFlash();
+    try {
+      flashInput.focus({ preventScroll: true });
+    } catch (_) {
+      flashInput.focus();
     }
-    return true;
+    writeState('flash-enter');
   }
 
-  function jumpTo(character) {
+  function clearFlashInput() {
+    flashInput.value = '';
+    if (host.shadowRoot.activeElement === flashInput) flashInput.blur();
+  }
+
+  function exitFlash(action = 'flash-exit') {
+    if (!flash) return;
+    clearParser();
+    const returnMode = flash.returnMode;
+    flash = null;
+    setMode(returnMode);
+    clearFlashInput();
+    writeState(action);
+  }
+
+  function nearestFlashMatch() {
+    if (!flash?.results.matches.length) return null;
+    return flash.results.matches.slice().sort((a, b) => a.distance - b.distance ||
+      a.char.absIndex - b.char.absIndex)[0];
+  }
+
+  function jumpToFlash(character) {
+    if (!flash || !character) return;
+    const returnMode = flash.returnMode;
+    const query = flash.query;
+    if (character !== cursorChar) pushJump();
     cursorChar = character;
-    setMode('normal');
+    flash = null;
+    setMode(returnMode);
+    lastSearch = { text: query, kind: 'literal' };
+    desiredX = null;
+    clearFlashInput();
     ensureVisible();
     writeState('flash-jump');
   }
 
-  function keyAction(event) {
-    if (event.key === 'Escape' || event.code === 'Escape') return 'Escape';
-    if (event.key === '$') return '$';
-    if (Object.prototype.hasOwnProperty.call(CODE_ACTIONS, event.code)) {
-      return CODE_ACTIONS[event.code];
+  function handleFlashKeydown(event) {
+    if (!flash) return false;
+    if (event.key === 'Escape' || event.code === 'Escape') {
+      exitFlash('flash-exit');
+      return true;
+    }
+    if (event.key === 'Enter' || event.code === 'Enter' || event.code === 'NumpadEnter') {
+      const nearest = nearestFlashMatch();
+      if (nearest) jumpToFlash(nearest.char);
+      else writeState('flash-enter');
+      return true;
     }
     const key = typeof event.key === 'string' ? event.key : '';
-    const lowered = key.length === 1 ? key.toLowerCase() : key;
-    return lowered === 'm' ? 'M' : lowered;
+    if (!event.isComposing && !event.ctrlKey && !event.altKey && !event.metaKey &&
+        Array.from(key).length === 1 && key >= ' ' && key !== ' ' &&
+        flash.results.hints.some(item => item.label === key)) {
+      const extended = root.Flash.match(
+        indexer,
+        flash.query + key,
+        flash.anchor?.absIndex ?? cursorChar?.absIndex ?? 0
+      );
+      if (!extended.matchCount) {
+        const hint = flash.results.hints.find(item => item.label === key);
+        jumpToFlash(hint.match.char);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function onFlashInput(event) {
+    if (mode !== 'flash' || !flash) return;
+    const previous = flash.query;
+    const characters = Array.from(flashInput.value);
+    if (characters.length > MAX_QUERY) {
+      flashInput.value = characters.slice(0, MAX_QUERY).join('');
+      try {
+        flashInput.setSelectionRange(flashInput.value.length, flashInput.value.length);
+      } catch (_) {
+        // The text input may be in an active IME composition.
+      }
+    }
+    flash.query = Array.from(flashInput.value).slice(0, MAX_QUERY).join('');
+    if (previous && !flash.query && event.inputType?.startsWith('delete')) {
+      exitFlash('flash-exit');
+      return;
+    }
+    refreshFlash();
+    writeState('flash-type');
+  }
+
+  flashInput.addEventListener('input', onFlashInput);
+  flashInput.addEventListener('keydown', event => event.stopPropagation());
+  flashInput.addEventListener('blur', () => {
+    window.setTimeout(() => {
+      if (mode === 'flash' && host.shadowRoot.activeElement !== flashInput) exitFlash('flash-exit');
+    }, 0);
+  });
+
+  function pushJumpTo(target, action) {
+    if (target && target !== cursorChar) {
+      pushJump();
+      setCursor(target);
+    }
+    writeState(action || 'jump');
+    return true;
+  }
+
+  function markJump(name, exact) {
+    const mark = marks.get(name);
+    if (!mark) return true;
+    const currentKey = root.Cursor.keyFor(cursorChar);
+    const marked = resolveStoredKey(mark);
+    if (!marked) return true;
+    const target = exact ? marked : indexer.lines[marked.lineIndex]?.chars[0];
+    if (!target) return true;
+    if (!currentKey || target.node !== currentKey.node || target.start !== currentKey.start) {
+      if (currentKey) pushJump(currentKey);
+      setCursor(target);
+    }
+    writeState('mark-jump');
+    return true;
+  }
+
+  function wordAtCursor() {
+    if (!cursorChar || !isWord(cursorChar)) return '';
+    const blockKey = cursorChar.blockKey;
+    let start = cursorChar.absIndex;
+    let end = cursorChar.absIndex;
+    while (start > 0 && isWord(indexer.chars[start - 1]) && indexer.chars[start - 1].blockKey === blockKey) start -= 1;
+    while (end + 1 < indexer.chars.length && isWord(indexer.chars[end + 1]) && indexer.chars[end + 1].blockKey === blockKey) end += 1;
+    return indexer.chars.slice(start, end + 1).map(character => character.text).join('');
+  }
+
+  function wordOccurrences(query) {
+    const wanted = root.Indexer.graphemes(query).map(part => part.text);
+    const chars = indexer.chars;
+    const found = [];
+    if (!wanted.length) return found;
+    for (let i = 0; i <= chars.length - wanted.length; i += 1) {
+      if (i > 0 && isWord(chars[i - 1]) && chars[i - 1].blockKey === chars[i].blockKey) continue;
+      let matches = true;
+      for (let j = 0; j < wanted.length; j += 1) {
+        if (!isWord(chars[i + j]) || chars[i + j].blockKey !== chars[i].blockKey || chars[i + j].text !== wanted[j]) {
+          matches = false;
+          break;
+        }
+      }
+      const after = chars[i + wanted.length];
+      if (matches && (!isWord(after) || after.blockKey !== chars[i].blockKey)) found.push(chars[i]);
+    }
+    return found;
+  }
+
+  function searchTarget(candidates, direction, count) {
+    if (!cursorChar || !candidates.length) return null;
+    const current = cursorChar.absIndex;
+    const sorted = candidates.slice().sort((a, b) => a.absIndex - b.absIndex);
+    const order = direction > 0
+      ? sorted.filter(item => item.absIndex > current).concat(sorted.filter(item => item.absIndex <= current))
+      : sorted.filter(item => item.absIndex < current).reverse().concat(sorted.filter(item => item.absIndex >= current).reverse());
+    return order.length ? order[(count - 1) % order.length] : null;
+  }
+
+  function searchWord(direction, count) {
+    const text = wordAtCursor();
+    if (!text) return true;
+    lastSearch = { text, kind: 'word' };
+    return pushJumpTo(searchTarget(wordOccurrences(text), direction, count), 'search');
+  }
+
+  function searchLast(direction, count) {
+    if (!lastSearch?.text) return true;
+    let candidates;
+    if (lastSearch.kind === 'word') {
+      candidates = wordOccurrences(lastSearch.text);
+    } else {
+      candidates = root.Flash.match(indexer, lastSearch.text, cursorChar?.absIndex ?? 0, true)
+        .matches.map(item => item.char);
+    }
+    return pushJumpTo(searchTarget(candidates, direction, count), 'search');
+  }
+
+  function executeCharFind(direction, till, character, count, save = true) {
+    if (save) lastFind = { direction, till, character };
+    const target = findCharOnLine(character, direction, till, count);
+    return pushJumpTo(target, 'char-find');
+  }
+
+  function executePrefix(prefix, key, count, event, hasCount) {
+    if (prefix === 'g') {
+      if (key === 'g') return normalMotion('gg', count, hasCount);
+      if (key === 'e' || key === 'E') return normalMotion(key === 'e' ? 'ge' : 'gE', count);
+      if (key === '_') return normalMotion('g_', count);
+      return false;
+    }
+    if (prefix === 'z') {
+      if (key === 'z') scrollCursorLine('center');
+      else if (key === 't') scrollCursorLine('top');
+      else if (key === 'b') scrollCursorLine('bottom');
+      else return false;
+      return true;
+    }
+    if (prefix === 'f' || prefix === 'F' || prefix === 't' || prefix === 'T') {
+      const character = typeof event.key === 'string' && Array.from(event.key).length === 1
+        ? event.key : key;
+      if (!character || character.length > 2 || event.ctrlKey || event.altKey || event.metaKey) return false;
+      const direction = prefix === 'f' || prefix === 't' ? 1 : -1;
+      return executeCharFind(direction, prefix === 't' || prefix === 'T', character, count);
+    }
+    if (prefix === 'm') {
+      if (!/^[a-z]$/.test(key) || !cursorChar) return false;
+      marks.set(key, { node: cursorChar.node, start: cursorChar.start, absIndex: cursorChar.absIndex });
+      writeState('mark-set');
+      return true;
+    }
+    if (prefix === "'" || prefix === '`') {
+      if (!/^[a-z]$/.test(key)) return false;
+      return markJump(key, prefix === '`');
+    }
+    return false;
+  }
+
+  function keyAction(event) {
+    if (event.key === 'Escape' || event.code === 'Escape') return 'Escape';
+    const key = typeof event.key === 'string' ? event.key : '';
+    if (SYMBOL_ACTIONS.has(key)) return key;
+    if (/^[A-Za-z]$/.test(key)) return key;
+    if (/^Key[A-Z]$/.test(event.code || '')) {
+      const letter = event.code.slice(3);
+      return event.shiftKey ? letter : letter.toLowerCase();
+    }
+    if (/^Digit[0-9]$/.test(event.code || '')) {
+      const shiftedSymbol = event.shiftKey && /^[\p{P}\p{S}]$/u.test(key);
+      return shiftedSymbol ? key : event.code.slice(5);
+    }
+    return key;
+  }
+
+  function startPrefix(action) {
+    pendingPrefix = action;
+    pending = action;
+    writeState('pending');
+  }
+
+  function escapeKey() {
+    const hadPending = Boolean(pending);
+    clearParser();
+    if (mode === 'flash') {
+      exitFlash('flash-exit');
+    } else if (mode !== 'normal') {
+      setMode('normal');
+      writeState('normal');
+    } else if (hadPending) {
+      writeState('pending-clear');
+    } else {
+      writeState('normal');
+    }
+  }
+
+  function handleControl(event, action, count) {
+    if (action === 'd' || action === 'u') {
+      scrollHalfPage(action === 'd' ? 1 : -1, count);
+      return true;
+    }
+    if (action === 'f' || action === 'b') {
+      scrollFullPage(action === 'f' ? 1 : -1, count);
+      return true;
+    }
+    if (action === 'e' || action === 'y') {
+      scrollLine(action === 'e' ? 1 : -1, count);
+      return true;
+    }
+    if (action === 'o') return jumpListMove(true);
+    if (action === 'i') return jumpListMove(false);
+    return false;
   }
 
   function onKeydown(event) {
-    if (!enabled || event.defaultPrevented || isEditable() || event.altKey || event.metaKey) return;
+    if (!enabled || event.defaultPrevented || event.altKey || event.metaKey) return;
     if (mode === 'flash') {
-      if (flashKey(event)) {
+      if (host.shadowRoot.activeElement !== flashInput && isEditable()) return;
+      if (handleFlashKeydown(event)) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+      return;
+    }
+    if (isEditable()) return;
+
+    const action = keyAction(event);
+    if (action === 'Escape') {
+      escapeKey();
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+
+    if (pendingPrefix) {
+      const prefix = pendingPrefix;
+      const count = currentCount();
+      const hasCount = Boolean(countDigits);
+      clearParser();
+      if (!executePrefix(prefix, action, count, event, hasCount)) writeState('pending-clear');
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+
+    if (countDigits && /^[0-9]$/.test(action)) {
+      countDigits = String(Math.min(MAX_COUNT, Number(countDigits + action)));
+      pending = countDigits;
+      writeState('pending');
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+
+    const count = currentCount();
+    if (event.ctrlKey) {
+      const hadCount = Boolean(countDigits);
+      if (hadCount) clearParser();
+      if (handleControl(event, action.toLowerCase(), count)) {
+        event.preventDefault();
+        event.stopPropagation();
+      } else if (hadCount) {
+        writeState('pending-clear');
         event.preventDefault();
         event.stopPropagation();
       }
       return;
     }
 
-    const action = keyAction(event);
+    if (action === 'Escape') return;
+    if (!countDigits && /^[1-9]$/.test(action)) {
+      countDigits = action;
+      pending = action;
+      writeState('pending');
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    if (countDigits && action === '0') {
+      countDigits = String(Math.min(MAX_COUNT, Number(countDigits + action)));
+      pending = countDigits;
+      writeState('pending');
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+
+    if (countDigits && !COUNTABLE_MOTIONS.has(action) && !['g', 'f', 'F', 't', 'T'].includes(action)) {
+      clearParser();
+      writeState('pending-clear');
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+
+    if (['g', 'z', 'f', 'F', 't', 'T', 'm', "'", '`'].includes(action)) {
+      startPrefix(action);
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+
+    const hasCount = Boolean(countDigits);
+    if (hasCount && COUNTABLE_MOTIONS.has(action)) clearParser();
     let handled = false;
-    if (mode === 'visual') {
-      if (action === 'Escape') {
-        exitToNormal('normal');
+    if (mode === 'visual' || mode === 'visual-line') {
+      if (action === 'v' && mode === 'visual') {
+        setMode('normal');
+        writeState('normal');
         handled = true;
-      } else if (event.ctrlKey) {
-        if (action === 'd' || action === 'u') {
-          scrollHalfPage(action === 'd' ? 1 : -1);
-          handled = true;
-        } else {
-          return;
-        }
-      } else if (action === 'v') {
-        exitToNormal('normal');
+      } else if (action === 'V' && mode === 'visual-line') {
+        setMode('normal');
+        writeState('normal');
+        handled = true;
+      } else if (action === 'v' && mode === 'visual-line') {
+        mode = 'visual';
+        writeState('visual-enter');
+        handled = true;
+      } else if (action === 'V' && mode === 'visual') {
+        mode = 'visual-line';
+        writeState('visual-enter');
+        handled = true;
+      } else if (action === 'o') {
+        const oldAnchor = visualAnchor;
+        visualAnchor = cursorChar;
+        cursorChar = oldAnchor;
+        writeState('visual-swap');
         handled = true;
       } else if (action === 'y') {
         copyVisual();
         handled = true;
-      } else if (action !== 's') {
-        handled = normalMotion(action);
+      } else if (action === 'Y') {
+        copyVisual(true);
+        handled = true;
+      } else if (action === 's') {
+        enterFlash();
+        handled = true;
+      } else if (action === '*' || action === '#') {
+        handled = searchWord(action === '*' ? 1 : -1, count);
+      } else if (action === 'n' || action === 'N') {
+        handled = searchLast(action === 'n' ? 1 : -1, count);
+      } else if (action === ';' || action === ',') {
+        if (lastFind) {
+          const direction = action === ';' ? lastFind.direction : -lastFind.direction;
+          handled = executeCharFind(direction, lastFind.till, lastFind.character, count, false);
+        }
+      } else if (action === '/') {
+        handled = false;
+      } else {
+        handled = normalMotion(action, count, hasCount);
       }
-    } else if (action === 'Escape') {
-      exitToNormal('normal');
-      handled = true;
-    } else if (event.ctrlKey && (action === 'd' || action === 'u')) {
-      scrollHalfPage(action === 'd' ? 1 : -1);
-      handled = true;
-    } else if (event.ctrlKey) {
-      return;
     } else if (action === 'v') {
-      enterVisual();
+      enterVisual(false);
       handled = true;
-    } else if (action === 's') {
+    } else if (action === 'V') {
+      enterVisual(true);
+      handled = true;
+    } else if (action === 's' || action === '/') {
       enterFlash();
       handled = true;
+    } else if (action === 'Y') {
+      const line = cursorChar ? indexer.lines[cursorChar.lineIndex] : null;
+      if (line?.chars.length) {
+        const selection = root.Visual.selection(indexer, line.chars[0], line.chars[line.chars.length - 1], true);
+        root.Visual.copy(selection.text, host.shadowRoot);
+        showToast('Copied ' + selection.text.length + ' chars');
+        writeState('visual-copy');
+      }
+      handled = true;
+    } else if (action === '*' || action === '#') {
+      handled = searchWord(action === '*' ? 1 : -1, count);
+    } else if (action === 'n' || action === 'N') {
+      handled = searchLast(action === 'n' ? 1 : -1, count);
+    } else if (action === ';' || action === ',') {
+      if (lastFind) {
+        const direction = action === ';' ? lastFind.direction : -lastFind.direction;
+        handled = executeCharFind(direction, lastFind.till, lastFind.character, count, false);
+      }
     } else {
-      handled = normalMotion(action);
+      handled = normalMotion(action, count, hasCount);
     }
 
     if (handled) {
+      clearParser();
+      event.preventDefault();
+      event.stopPropagation();
+    } else if (countDigits) {
+      clearParser();
+      writeState('pending-clear');
       event.preventDefault();
       event.stopPropagation();
     }
@@ -593,6 +1367,8 @@
     if (enabled === next) return;
     enabled = next;
     if (!enabled) {
+      clearParser();
+      if (flash) clearFlashInput();
       setMode('normal');
       indexer.setEnabled(false);
       writeState('toggle');

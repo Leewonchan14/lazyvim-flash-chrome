@@ -104,6 +104,25 @@
     cache.set(element, height);
     return height;
   }
+  const BLOCK_DISPLAYS = new Set(['block', 'flex', 'grid', 'list-item', 'table']);
+
+  function blockKeyFor(node, cache) {
+    let element = node.parentElement;
+    while (element && element !== document.body) {
+      let display = cache.get(element);
+      if (display === undefined) {
+        try {
+          display = getComputedStyle(element).display;
+        } catch (_) {
+          display = '';
+        }
+        cache.set(element, display);
+      }
+      if (BLOCK_DISPLAYS.has(display)) return element;
+      element = element.parentElement;
+    }
+    return document.body;
+  }
 
   class TextIndexer {
     constructor(onRebuild) {
@@ -164,6 +183,7 @@
       const nodes = [];
       const nodeLookup = new WeakMap();
       const lineHeights = new WeakMap();
+      const blockKeys = new WeakMap();
       let measured = 0;
       let capped = false;
       const walker = document.createTreeWalker(
@@ -205,6 +225,7 @@
               text: part.text,
               rect,
               lineHeight: lineHeightFor(node, lineHeights),
+              blockKey: blockKeyFor(node, blockKeys),
               nodeInfo: info,
               lineIndex: -1,
               charIndex: -1,
@@ -270,7 +291,7 @@
             right = Math.max(right, item.rect.right);
             text += item.text;
           }
-          lines.push({ chars: run, text, top, bottom, height, left, right });
+          lines.push({ chars: run, text, top, bottom, height, left, right, blockKey: run[0].blockKey });
           run = [];
         };
         for (const character of row.chars) {

@@ -27,6 +27,10 @@ Add a small Vim-style pending parser to `src/content.js`:
 - `Escape` clears count/pending and returns to normal (or exits flash first). Existing behavior kept.
 - Counts apply by repeating the motion N times (h/j/k/l/w/e/b/ge/} /{) or by choosing the N-th
   occurrence (f/F/t/T, `*`/`#` repeat). `{n}G` and `{n}gg` mean indexed line `n` (1-based).
+- **Case matters**: uppercase motions (`E W B F T N G H M L V Y`) are Shift+letter. Derive the
+  action from `event.code` (`KeyE` → `e`/`E` using `shiftKey`) so a Korean IME layout still works,
+  and use `event.key` for printable arguments (counts are digits, `$`, marks, char-find). Never
+  lowercase the action unconditionally — the current `keyAction()` does and must be replaced.
 - All keys must still be ignored when the active element is an editable element that is **not** the
   flash input (see §5).
 

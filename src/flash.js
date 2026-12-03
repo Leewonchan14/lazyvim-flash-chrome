@@ -16,6 +16,14 @@
     };
   }
 
+  function foldLatin(text) {
+    let folded = '';
+    for (const character of text) {
+      folded += /\p{Script=Latin}/u.test(character) ? character.toLowerCase() : character;
+    }
+    return folded;
+  }
+
   function foldedText(text, caseSensitive) {
     const segments = root.Indexer.graphemes(text);
     let value = '';
@@ -24,7 +32,7 @@
     for (let i = 0; i < segments.length; i += 1) {
       const part = segments[i];
       const end = i + 1 < segments.length ? segments[i + 1].start : text.length;
-      const folded = caseSensitive ? part.text : part.text.toLowerCase();
+      const folded = caseSensitive ? part.text : foldLatin(part.text);
       value += folded;
       for (let j = 0; j < folded.length; j += 1) {
         starts.push(part.start);
@@ -39,10 +47,10 @@
       rect.bottom >= bounds.top && rect.top <= bounds.bottom;
   }
 
-  function match(index, query, anchorAbs) {
+  function match(index, query, anchorAbs, includeOffscreen = false) {
     if (!query) return { matches: [], hints: [], matchCount: 0 };
-    const caseSensitive = Array.from(query).some(character => character !== character.toLowerCase());
-    const needle = caseSensitive ? query : query.toLowerCase();
+    const caseSensitive = Array.from(query).some(character => character !== foldLatin(character));
+    const needle = caseSensitive ? query : foldLatin(query);
     if (!needle) return { matches: [], hints: [], matchCount: 0 };
     const marginX = window.innerWidth * 0.05;
     const marginY = window.innerHeight * 0.05;
@@ -53,7 +61,7 @@
       bottom: window.innerHeight + marginY
     };
     const matches = [];
-
+    const continuations = new Set();
     const range = document.createRange();
     for (const info of index.nodes) {
       if (!info.node.isConnected || info.node.nodeValue.slice(0, info.endOffset) !== info.text) continue;
@@ -69,17 +77,22 @@
         const character = index.charAtOffset(info.node, start);
         if (!character) continue;
         const target = index.getRangeRect(info.node, character.start, character.end);
-        if (!target || !inBounds(target, bounds)) continue;
+        if (!target || (!includeOffscreen && !inBounds(target, bounds))) continue;
 
         let rects = [];
         try {
           range.setStart(info.node, start);
           range.setEnd(info.node, end);
-          rects = Array.from(range.getClientRects(), asRect).filter(rect => inBounds(rect, bounds));
+          rects = Array.from(range.getClientRects(), asRect)
+            .filter(rect => includeOffscreen || inBounds(rect, bounds));
         } catch (_) {
           continue;
         }
         if (!rects.length) continue;
+        const continuation = info.text[end];
+        if (continuation !== undefined) {
+          continuations.add(caseSensitive ? continuation : foldLatin(continuation));
+        }
         matches.push({
           char: character,
           text: info.text.slice(start, end),
@@ -90,15 +103,21 @@
       }
     }
 
+    let allowedLabels = '';
+    for (const label of LABELS) {
+      if (!continuations.has(label)) allowedLabels += label;
+    }
+    if (!allowedLabels) allowedLabels = LABELS;
+
     const nearest = matches.slice().sort((a, b) => a.distance - b.distance ||
-      a.char.absIndex - b.char.absIndex).slice(0, LABELS.length);
+      a.char.absIndex - b.char.absIndex).slice(0, allowedLabels.length);
     const hints = nearest.map((item, position) => {
       const width = 16;
       const height = 16;
       const left = Math.max(0, Math.min(window.innerWidth - width, item.targetRect.left - width - 2));
       const top = Math.max(0, Math.min(window.innerHeight - height, item.targetRect.top - height - 2));
       return {
-        label: LABELS[position],
+        label: allowedLabels[position],
         text: item.text,
         targetRect: item.targetRect,
         labelRect: { x: left, y: top, left, top, right: left + width, bottom: top + height, width, height },

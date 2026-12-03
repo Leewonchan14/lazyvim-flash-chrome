@@ -104,11 +104,20 @@
     const hints = document.createElement('div');
     const pill = document.createElement('div');
     const toast = document.createElement('div');
+    const flashInput = document.createElement('input');
+    flashInput.type = 'text';
+    flashInput.autocomplete = 'off';
+    flashInput.autocapitalize = 'off';
+    flashInput.spellcheck = false;
+    flashInput.tabIndex = -1;
+    flashInput.setAttribute('aria-hidden', 'true');
+    flashInput.style.cssText =
+      'position:fixed;left:-10000px;top:0;width:1px;height:1px;opacity:0;';
     cursor.className = 'cursor';
     pill.className = 'pill';
     toast.className = 'toast';
     toast.hidden = true;
-    layer.append(matches, selections, cursor, hints, pill, toast);
+    layer.append(matches, selections, cursor, hints, pill, toast, flashInput);
     shadow.append(style, layer);
 
     const matchElements = [];
@@ -154,12 +163,13 @@
         }
       }
     }
+
     function updateCursor(data) {
       const rect = data.cursorRect;
       const width = Math.max(6, rect.width || 0);
       const height = Math.max(14, rect.height || 0);
       setRect(cursor, rect, width, height);
-      cursor.classList.toggle('visual', data.mode === 'visual');
+      cursor.classList.toggle('visual', data.mode === 'visual' || data.mode === 'visual-line' || data.visualActive);
       const opacity = data.editable ? '.35' : '1';
       if (cursor.style.opacity !== opacity) cursor.style.opacity = opacity;
     }
@@ -173,6 +183,7 @@
     }
 
     return {
+      flashInput,
       render(data) {
         const hidden = !data.enabled;
         if (layer.hidden !== hidden) layer.hidden = hidden;
@@ -184,7 +195,8 @@
         updateHints(data.hints || []);
 
         const nextPill = data.mode === 'flash'
-          ? 's: ' + (data.flashQuery || '') + '\n' + (data.matchCount || 0) + ' matches'
+          ? 's: ' + (data.flashQuery || '') + '\n' + (data.matchCount || 0) +
+            ((data.matchCount || 0) === 1 ? ' match' : ' matches')
           : '';
         if (nextPill !== lastPill) {
           pill.textContent = nextPill;

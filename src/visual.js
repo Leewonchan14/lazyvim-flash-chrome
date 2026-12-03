@@ -1,23 +1,24 @@
 (function (root) {
   'use strict';
 
-  function selection(index, anchor, cursor) {
-    if (!anchor || !cursor) return { chars: [], text: '', span: 0, rects: [] };
+  function selection(index, anchor, cursor, linewise = false) {
+    if (!anchor || !cursor) return { chars: [], text: '', span: 0, rects: [], linewise };
+    const firstLine = Math.min(anchor.lineIndex, cursor.lineIndex);
+    const lastLine = Math.max(anchor.lineIndex, cursor.lineIndex);
     const first = Math.min(anchor.absIndex, cursor.absIndex);
     const last = Math.max(anchor.absIndex, cursor.absIndex);
     const selected = [];
     const lines = [];
     const rects = [];
-    for (const line of index.lines) {
-      const chars = [];
-      for (const character of line.chars) {
-        if (character.absIndex >= first && character.absIndex <= last) {
-          chars.push(character);
-          selected.push(character);
-        }
-      }
+    for (let lineIndex = firstLine; lineIndex <= lastLine; lineIndex += 1) {
+      const line = index.lines[lineIndex];
+      if (!line?.chars.length) continue;
+      const chars = linewise
+        ? line.chars
+        : line.chars.filter(character => character.absIndex >= first && character.absIndex <= last);
       if (!chars.length) continue;
-      lines.push(chars.map(character => character.text).join(''));
+      selected.push(...chars);
+      lines.push(linewise ? line.text : chars.map(character => character.text).join(''));
       let left = Infinity;
       let right = -Infinity;
       let top = Infinity;
@@ -33,8 +34,9 @@
     return {
       chars: selected,
       text: lines.join('\n'),
-      span: last - first + 1,
-      rects
+      span: selected.length,
+      rects,
+      linewise
     };
   }
 

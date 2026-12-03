@@ -310,6 +310,8 @@ try {
     let vis = await visibleHints();
     assert(vis === s.flash.hints.length,
       `visible hint badges ${vis} != state hints ${s.flash.hints.length} (stale hints leaking)`);
+    assert(!s.flash.hints.some((h) => h.label === 's'),
+      "label 's' would extend the query to 'flas' but is still shown (flash label guarantee)");
     await page.screenshot({ path: path.join(ART, '02-flash.png') });
     const target = s.flash.hints.find((h) => h.text.toLowerCase() === 'fla');
     console.log(`      query=fla matches=${s.flash.matchCount} hints=${s.flash.hints.map((h) => h.label).join('')}`);
@@ -356,6 +358,400 @@ try {
     assert(val === 'jjjvss', `input value ${JSON.stringify(val)}`);
     const s = await state();
     assert(s.mode === 'normal' && !s.flash, `mode ${s.mode} should stay normal`);
+  });
+
+  // ---------------------------------------------------------------- T12 word motions
+  await step('T12 e/E/W/B/ge/gE word motions', async () => {
+    await boot();
+    await page.locator('#p-hyphen').click({ position: { x: 4, y: 10 } });
+    let s = await waitState((s) => s.cursor.text.includes('foo-bar-baz'), 3000, 'click p-hyphen');
+    assert(s.cursor.char === 'f', `start ${JSON.stringify(s.cursor.char)}`);
+    await key('e');
+    s = await state();
+    assert(s.cursor.char === 'o' && s.cursor.charIndex === 2, `e -> ${JSON.stringify(s.cursor.char)}@${s.cursor.charIndex}`);
+    await key('E');
+    s = await state();
+    assert(s.cursor.char === 'z', `E -> ${JSON.stringify(s.cursor.char)}@${s.cursor.charIndex}`);
+    await key('0');
+    await key('W');
+    s = await state();
+    assert(s.cursor.char === 'q' && s.cursor.text.includes('qux'), `W -> ${JSON.stringify(s.cursor.char)}@${s.cursor.charIndex}`);
+    await key('B');
+    s = await state();
+    assert(s.cursor.char === 'f', `B -> ${JSON.stringify(s.cursor.char)}@${s.cursor.charIndex}`);
+    await key('W');
+    await key('g'); await key('E');
+    s = await state();
+    assert(s.cursor.char === 'z', `gE -> ${JSON.stringify(s.cursor.char)}@${s.cursor.charIndex}`);
+    await key('g'); await key('e');
+    s = await state();
+    assert(s.cursor.char === '-' && s.cursor.charIndex === 7,
+      `ge from z -> ${JSON.stringify(s.cursor.char)}@${s.cursor.charIndex} (expected -@7)`);
+    await key('g'); await key('e');
+    s = await state();
+    assert(s.cursor.char === 'r' && s.cursor.charIndex === 6,
+      `ge from - -> ${JSON.stringify(s.cursor.char)}@${s.cursor.charIndex} (expected r@6)`);
+  });
+
+  // ---------------------------------------------------------------- T13 line edges
+  await step('T13 ^/g_/$ line edges', async () => {
+    await boot();
+    await page.locator('#pre1').click({ position: { x: 20, y: 8 } });
+    let s = await waitState((s) => s.cursor.text.includes('indented line'), 3000, 'click pre1');
+    await key('^');
+    s = await state();
+    assert(s.cursor.char === 'i' && s.cursor.charIndex === 4,
+      `^ -> ${JSON.stringify(s.cursor.char)}@${s.cursor.charIndex} text=${JSON.stringify(s.cursor.text)}`);
+    await key('g'); await key('_');
+    s = await state();
+    const expectedLast = s.cursor.text.replace(/\s+$/, '').length - 1;
+    assert(s.cursor.char === 's' && s.cursor.charIndex === expectedLast,
+      `g_ -> ${JSON.stringify(s.cursor.char)}@${s.cursor.charIndex} != ${expectedLast}`);
+    await key('$');
+    s = await state();
+    assert(s.cursor.charIndex === s.cursor.text.length - 1,
+      `$ -> ${s.cursor.charIndex} != ${s.cursor.text.length - 1}`);
+  });
+
+  // ---------------------------------------------------------------- T14 gg/G/counts
+  await step('T14 gg/G, 3j/3l/5G counts', async () => {
+    await boot();
+    await key('j'); await key('j'); await key('j');
+    const seq = await state();
+    await boot();
+    await key('3'); await key('j');
+    let s = await state();
+    assert(s.pending === '', `3j left pending=${JSON.stringify(s.pending)}`);
+    assert(s.cursor.lineIndex === seq.cursor.lineIndex && s.cursor.absIndex === seq.cursor.absIndex,
+      `3j (${s.cursor.lineIndex}/${s.cursor.absIndex}) != 3x j (${seq.cursor.lineIndex}/${seq.cursor.absIndex})`);
+    await key('5'); await key('G');
+    s = await state();
+    assert(s.cursor.lineIndex === 4, `5G -> line ${s.cursor.lineIndex}`);
+    assert(s.pending === '', `5G left pending=${JSON.stringify(s.pending)}`);
+    await key('g'); await key('g');
+    s = await waitState((s) => s.cursor.lineIndex === 0, 3000, 'gg first line');
+    const start = await state();
+    await key('3'); await key('l');
+    s = await state();
+    assert(s.cursor.absIndex === start.cursor.absIndex + 3,
+      `3l ${start.cursor.absIndex} -> ${s.cursor.absIndex}`);
+    await key('G');
+    s = await waitState((s) => s.cursor.lineIndex === s.index.lines - 1, 3000, 'G last indexed line');
+    const gScroll = await page.evaluate(() => window.scrollY);
+    const gMax = await page.evaluate(() => document.documentElement.scrollHeight - innerHeight);
+    assert(near(gScroll, gMax, 10), `G scrollY ${gScroll} != document bottom ${gMax}`);
+    assert(s.cursor.text.length > 0, 'G left an empty line');
+  });
+
+  // ---------------------------------------------------------------- T15 H/M/L
+  await step('T15 H/M/L screen positions', async () => {
+    await boot();
+    await key('M');
+    let s = await state();
+    const cyM = s.cursor.rect.y + s.cursor.rect.height / 2;
+    assert(near(cyM, 360, 200), `M y=${cyM}`);
+    await key('H');
+    s = await state();
+    assert(s.cursor.rect.y < 120, `H y=${s.cursor.rect.y}`);
+    await key('L');
+    s = await state();
+    assert(s.cursor.rect.y > 580, `L y=${s.cursor.rect.y}`);
+  });
+
+  // ---------------------------------------------------------------- T16 f/t/;,
+  await step('T16 f/F/t/T/;/, char find', async () => {
+    await boot();
+    await page.locator('#p1').click({ position: { x: 4, y: 12 } });
+    await waitState((s) => s.cursor.text.includes('alpha beta gamma'), 3000, 'click p1');
+    await key('f');
+    let s = await state();
+    assert(s.pending === 'f', `pending after f = ${JSON.stringify(s.pending)}`);
+    await key('a');
+    s = await state();
+    assert(s.cursor.char === 'a' && s.cursor.charIndex === 4, `fa -> ${JSON.stringify(s.cursor.char)}@${s.cursor.charIndex}`);
+    await key(';');
+    s = await state();
+    assert(s.cursor.char === 'a' && s.cursor.charIndex === 9, `; -> ${JSON.stringify(s.cursor.char)}@${s.cursor.charIndex}`);
+    await key(',');
+    s = await state();
+    assert(s.cursor.charIndex === 4, `, -> ${s.cursor.charIndex}`);
+    await key('0'); await key('2'); await key('f'); await key('a');
+    s = await state();
+    assert(s.cursor.charIndex === 9, `2fa -> ${s.cursor.charIndex}`);
+    await key('$'); await key('F'); await key('a');
+    s = await state();
+    assert(s.cursor.charIndex === 52, `Fa from $ -> ${s.cursor.charIndex} (expected 52)`);
+    await key('0'); await key('t'); await key('a');
+    s = await state();
+    assert(s.cursor.char === 'h' && s.cursor.charIndex === 3, `ta -> ${JSON.stringify(s.cursor.char)}@${s.cursor.charIndex}`);
+  });
+
+  // ---------------------------------------------------------------- T17 %
+  await step('T17 % bracket match', async () => {
+    await boot();
+    await page.locator('#p-brackets').click({ position: { x: 4, y: 10 } });
+    let s = await waitState((s) => s.cursor.text.includes('(alpha beta)'), 3000, 'click brackets');
+    await key('%');
+    s = await state();
+    assert(s.cursor.char === ')' && s.cursor.charIndex === 11, `% -> ${JSON.stringify(s.cursor.char)}@${s.cursor.charIndex}`);
+    await key('%');
+    s = await state();
+    assert(s.cursor.char === '(' && s.cursor.charIndex === 0, `% back -> ${JSON.stringify(s.cursor.char)}@${s.cursor.charIndex}`);
+  });
+
+  // ---------------------------------------------------------------- T18 paragraphs/sentences
+  await step('T18 {/} paragraphs, (/) sentences', async () => {
+    await boot();
+    await page.locator('#p-hyphen').click({ position: { x: 4, y: 10 } });
+    await waitState((s) => s.cursor.text.includes('foo-bar-baz'), 3000, 'click p-hyphen');
+    await key('}');
+    let s = await state();
+    assert(s.cursor.text.includes('Alpha one'), `} -> ${JSON.stringify(s.cursor.text)}`);
+    await key('}');
+    s = await state();
+    assert(s.cursor.text.includes('(alpha beta)'), `}} -> ${JSON.stringify(s.cursor.text)}`);
+    await key('{');
+    s = await state();
+    assert(s.cursor.text.includes('Alpha one'), `{ -> ${JSON.stringify(s.cursor.text)}`);
+    await page.locator('#p-sent').click({ position: { x: 4, y: 10 } });
+    await waitState((s) => s.cursor.text.includes('Alpha one'), 3000, 'click sentence p');
+    await key(')');
+    s = await state();
+    assert(s.cursor.char === 'B' && s.cursor.charIndex === 11, `) -> ${JSON.stringify(s.cursor.char)}@${s.cursor.charIndex}`);
+    await key(')');
+    s = await state();
+    assert(s.cursor.char === 'G' && s.cursor.charIndex === 21, `)) -> ${JSON.stringify(s.cursor.char)}@${s.cursor.charIndex}`);
+    await key('(');
+    s = await state();
+    assert(s.cursor.char === 'B' && s.cursor.charIndex === 11, `( -> ${JSON.stringify(s.cursor.char)}@${s.cursor.charIndex}`);
+  });
+
+  // ---------------------------------------------------------------- T19 * n N
+  await step('T19 */# word search + n/N', async () => {
+    await boot();
+    await page.locator('#p2').click({ position: { x: 4, y: 12 } });
+    await waitState((s) => s.cursor.text.includes('flash appears here'), 3000, 'click p2');
+    await key('*');
+    let s = await state();
+    assert(s.cursor.char === 'f' && s.cursor.charIndex === 20, `* -> ${s.cursor.char}@${s.cursor.charIndex}`);
+    await key('n');
+    s = await state();
+    assert(s.cursor.charIndex === 39, `n -> ${s.cursor.charIndex}`);
+    await key('N');
+    s = await state();
+    assert(s.cursor.charIndex === 20, `N -> ${s.cursor.charIndex}`);
+  });
+
+  // ---------------------------------------------------------------- T20 marks
+  await step('T20 marks m{a-z} and jumps', async () => {
+    await boot();
+    await page.locator('#p1').click({ position: { x: 4, y: 12 } });
+    await waitState((s) => s.cursor.text.includes('alpha beta gamma'), 3000, 'click p1');
+    await key('w'); await key('w');
+    let s = await state();
+    assert(s.cursor.char === 'g', `w,w -> ${JSON.stringify(s.cursor.char)}`);
+    await key('m'); await key('a');
+    s = await state();
+    assert(typeof s.marks === 'number' && s.marks >= 1, `marks = ${s.marks}`);
+    await key('G');
+    await waitState((s) => s.cursor.lineIndex === s.index.lines - 1, 3000, 'G');
+    await key("'"); await key('a');
+    s = await state();
+    assert(s.cursor.char === 'a' && s.cursor.charIndex === 0 && s.cursor.text.includes('alpha beta'),
+      `'a -> ${JSON.stringify(s.cursor.char)}@${s.cursor.charIndex} ${JSON.stringify(s.cursor.text)}`);
+    await key('`'); await key('a');
+    s = await state();
+    assert(s.cursor.char === 'g' && s.cursor.charIndex === 11,
+      '`a -> ' + JSON.stringify(s.cursor.char) + '@' + s.cursor.charIndex);
+  });
+
+  // ---------------------------------------------------------------- T21 Ctrl+o/i
+  await step('T21 Ctrl+o / Ctrl+i jump list', async () => {
+    await boot();
+    await page.locator('#p1').click({ position: { x: 4, y: 12 } });
+    await waitState((s) => s.cursor.text.includes('alpha beta gamma'), 3000, 'click p1');
+    await key('G');
+    await waitState((s) => s.cursor.lineIndex === s.index.lines - 1, 3000, 'G');
+    await key('Control+o');
+    let s = await state();
+    assert(s.cursor.text.includes('alpha beta gamma'), `Ctrl+o -> ${JSON.stringify(s.cursor.text)}`);
+    await key('Control+i');
+    s = await state();
+    assert(s.cursor.lineIndex === s.index.lines - 1, `Ctrl+i -> line ${s.cursor.lineIndex} of ${s.index.lines}`);
+  });
+
+  // ---------------------------------------------------------------- T22 Ctrl+f/b/e/y
+  await step('T22 Ctrl+f/b page scroll, Ctrl+e/y line scroll', async () => {
+    await boot();
+    const before = await state();
+    const y0 = await page.evaluate(() => window.scrollY);
+    await key('Control+f');
+    await page.waitForTimeout(450);
+    const y1 = await page.evaluate(() => window.scrollY);
+    const mid = await state();
+    assert(y1 > 500 && y1 < 750, `Ctrl+f scrollY ${y0} -> ${y1}`);
+    assert(near(mid.cursor.rect.y, before.cursor.rect.y, 140),
+      `Ctrl+f cursor y ${before.cursor.rect.y} -> ${mid.cursor.rect.y}`);
+    await key('Control+b');
+    await page.waitForTimeout(450);
+    assert(await page.evaluate(() => window.scrollY) === 0, 'Ctrl+b did not return to top');
+    const base = await state();
+    await key('Control+e');
+    await page.waitForTimeout(350);
+    const y3 = await page.evaluate(() => window.scrollY);
+    assert(y3 > 10 && y3 < 70, `Ctrl+e scrollY ${y3}`);
+    const afterE = await state();
+    assert(afterE.cursor.char === base.cursor.char && afterE.cursor.text === base.cursor.text,
+      `Ctrl+e moved the cursor character: ${JSON.stringify(base.cursor.char)} -> ${JSON.stringify(afterE.cursor.char)}`);
+    await key('Control+y');
+    await page.waitForTimeout(350);
+    assert(await page.evaluate(() => window.scrollY) === 0, 'Ctrl+y did not return to top');
+  });
+
+  // ---------------------------------------------------------------- T23 zz/zt/zb
+  await step('T23 zz/zt/zb cursor screen placement', async () => {
+    await boot();
+    await page.locator('#p-sent').click({ position: { x: 4, y: 10 } });
+    await waitState((s) => s.cursor.text.includes('Alpha one'), 3000, 'click p-sent');
+    await key('z'); await key('z');
+    await page.waitForTimeout(350);
+    let s = await state();
+    const yCenter = s.cursor.rect.y + s.cursor.rect.height / 2;
+    assert(near(yCenter, 360, 90), `zz y=${yCenter}`);
+    await key('z'); await key('t');
+    await page.waitForTimeout(350);
+    s = await state();
+    assert(s.cursor.rect.y < 90, `zt y=${s.cursor.rect.y}`);
+    await key('z'); await key('b');
+    await page.waitForTimeout(350);
+    s = await state();
+    assert(s.cursor.rect.y > 600, `zb y=${s.cursor.rect.y}`);
+  });
+
+  // ---------------------------------------------------------------- T24 visual-line + o
+  await step('T24 V linewise selection, y copies lines, o swaps', async () => {
+    await boot();
+    await page.locator('#p1').click({ position: { x: 4, y: 12 } });
+    await waitState((s) => s.cursor.text.includes('alpha beta gamma'), 3000, 'click p1');
+    await key('V');
+    let s = await state();
+    assert(s.mode === 'visual-line' && s.visual && s.visual.linewise === true,
+      `V mode=${s.mode} linewise=${s.visual && s.visual.linewise}`);
+    await key('j');
+    s = await state();
+    const picked = s.visual.selectedText;
+    assert(picked.includes('alpha beta') && picked.includes('flash appears here') && picked.includes('\n'),
+      `linewise text ${JSON.stringify(picked)}`);
+    await key('y');
+    s = await waitState((s) => s.mode === 'normal', 2000, 'y exits visual-line');
+    const clip = await page.evaluate(() => navigator.clipboard.readText());
+    assert(clip === picked, `clipboard ${JSON.stringify(clip)} != ${JSON.stringify(picked)}`);
+    // o swaps anchor and cursor
+    await page.locator('#p1').click({ position: { x: 4, y: 12 } });
+    await waitState((s) => s.cursor.text.includes('alpha beta gamma'), 2000, 'click p1 again');
+    await key('v'); await key('l'); await key('l'); await key('l');
+    s = await state();
+    const anchor = s.visual.anchorAbs;
+    const cur = s.cursor.absIndex;
+    await key('o');
+    s = await state();
+    assert(s.visual.anchorAbs === cur && s.cursor.absIndex === anchor,
+      `o: anchor ${anchor}/${s.visual.anchorAbs} cursor ${cur}/${s.cursor.absIndex}`);
+    await key('Escape');
+  });
+
+  // ---------------------------------------------------------------- T25 visual flash
+  await step('T25 flash inside visual mode extends the selection', async () => {
+    await boot();
+    await page.locator('#p1').click({ position: { x: 4, y: 12 } });
+    await waitState((s) => s.cursor.text.includes('alpha beta gamma'), 3000, 'click p1');
+    await key('v'); await key('l'); await key('l');
+    let s = await state();
+    const anchor = s.visual.anchorAbs;
+    const span0 = s.visual.span;
+    await key('s');
+    s = await waitState((s) => s.mode === 'flash' && s.flash, 3000, 'visual s');
+    assert(s.flash.returnMode === 'visual', `returnMode ${s.flash.returnMode}`);
+    await key('Escape');
+    s = await state();
+    assert(s.mode === 'visual' && s.visual.anchorAbs === anchor && s.visual.span === span0,
+      `Escape from visual flash -> mode=${s.mode} anchor=${s.visual && s.visual.anchorAbs}`);
+    await key('s');
+    await waitState((s) => s.mode === 'flash', 2000, 'visual s again');
+    await page.keyboard.type('gamma', { delay: 50 });
+    s = await waitState((s) => s.flash && s.flash.query === 'gamma' && s.flash.hints.length >= 1, 3000, 'gamma');
+    await key(s.flash.hints[0].label);
+    s = await waitState((s) => s.mode === 'visual', 3000, 'visual jump');
+    assert(s.visual.anchorAbs === anchor, `anchor changed ${anchor} -> ${s.visual.anchorAbs}`);
+    assert(s.visual.span > span0, `span ${span0} -> ${s.visual.span}`);
+    assert(s.cursor.text.includes('gamma'), `cursor line ${JSON.stringify(s.cursor.text)}`);
+    const expected = s.visual.selectedText;
+    await key('y');
+    await waitState((s) => s.mode === 'normal', 2000, 'y after visual flash');
+    assert(await page.evaluate(() => navigator.clipboard.readText()) === expected,
+      'clipboard != visual-flash selectedText');
+  });
+
+  // ---------------------------------------------------------------- T26 Korean flash
+  await step('T26 Korean flash query (insertText + IME composition)', async () => {
+    await boot();
+    await page.locator('#p-ko').click({ position: { x: 4, y: 10 } });
+    let s = await waitState((s) => s.cursor.text.includes('플래시 한글'), 3000, 'click Korean p');
+    await key('s');
+    await waitState((s) => s.mode === 'flash' && s.flash, 2000, 'flash');
+    await page.keyboard.insertText('플래시');
+    s = await waitState((s) => s.flash && s.flash.query === '플래시', 3000, 'Korean insertText');
+    assert(s.flash.matchCount === 2, `Korean matchCount ${s.flash.matchCount}`);
+    assert(s.flash.hints.length === 2, `Korean hints ${s.flash.hints.length}`);
+    assert(s.flash.hints[0].text === '플래시', `hint text ${JSON.stringify(s.flash.hints[0].text)}`);
+    await key(s.flash.hints[0].label);
+    s = await waitState((s) => s.mode === 'normal', 2000, 'Korean jump');
+    assert(s.cursor.text.includes('플래시') && s.cursor.char === '플',
+      `Korean jump -> ${JSON.stringify(s.cursor.char)} ${JSON.stringify(s.cursor.text)}`);
+
+    // Real IME composition (Hangul syllables assembled through composition events).
+    await boot();
+    await page.locator('#p-ko').click({ position: { x: 4, y: 10 } });
+    await waitState((s) => s.cursor.text.includes('플래시 한글'), 3000, 'click Korean p again');
+    await key('s');
+    await waitState((s) => s.mode === 'flash', 2000, 'flash again');
+    const cdp = await context.newCDPSession(page);
+    await cdp.send('Input.imeSetComposition', { text: '플', selectionStart: 1, selectionEnd: 1 });
+    await page.waitForTimeout(150);
+    await cdp.send('Input.imeSetComposition', { text: '플래', selectionStart: 2, selectionEnd: 2 });
+    await page.waitForTimeout(150);
+    await cdp.send('Input.insertText', { text: '플래시' });
+    s = await waitState((s) => s.flash && s.flash.query === '플래시', 3000, 'IME composition');
+    assert(s.flash.matchCount === 2, `IME matchCount ${s.flash.matchCount}`);
+    await cdp.detach();
+    await key('Escape');
+  });
+
+  // ---------------------------------------------------------------- T27 n after flash jump
+  await step('T27 n repeats the last flash query after a jump', async () => {
+    await boot();
+    await key('s');
+    await waitState((s) => s.mode === 'flash', 2000, 'flash');
+    await page.keyboard.type('flash', { delay: 40 });
+    let s = await waitState((s) => s.flash && s.flash.query === 'flash' && s.flash.hints.length >= 2, 3000, 'flash query');
+    await key(s.flash.hints[0].label);
+    s = await waitState((s) => s.mode === 'normal', 2000, 'jump');
+    const before = s.cursor.absIndex;
+    await key('n');
+    s = await state();
+    assert(s.cursor.absIndex !== before && s.cursor.text.toLowerCase().includes('flash'),
+      `n after flash -> abs ${before} -> ${s.cursor.absIndex} line ${JSON.stringify(s.cursor.text)}`);
+  });
+
+  await step('T8c typing a full flash word never triggers a label jump', async () => {
+    await boot();
+    await key('s');
+    await waitState((s) => s.mode === 'flash', 2000, 'flash for full word');
+    await page.keyboard.type('flash', { delay: 70 });
+    const s = await waitState((s) => s.flash && s.flash.query === 'flash', 3000, 'full word query');
+    assert(s.mode === 'flash', `mode ${s.mode} after typing flash (premature jump)`);
+    assert(s.flash.matchCount >= 4, `flash matchCount ${s.flash.matchCount}`);
+    await key('Escape');
   });
 
   // ---------------------------------------------------------------- T10 popup toggle
