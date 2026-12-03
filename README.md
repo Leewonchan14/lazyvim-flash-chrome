@@ -61,3 +61,4 @@ npm test        # xvfb-run -a -s '-screen 0 1400x900x24' node e2e.mjs
 
 - 픽스처: `tests/fixture.html` · 스크린샷: `tests/artifacts/` · 다른 Chromium 경로는 `CHROME_PATH=`로 지정.
 - 디버그 상태: `<lazyvim-flash-host data-vimflash-state="…">`가 모드·커서·플래시 힌트·선택 영역을 JSON으로 노출합니다.
+- 한/영 실기 테스트: [`docs/ime-testing.md`](docs/ime-testing.md) — 수동 체크리스트, Windows PowerShell(`VK_HANGUL`), Linux IBus, CDP 조합 매트릭스.
