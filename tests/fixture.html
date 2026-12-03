@@ -35,6 +35,7 @@
   <h1>vim flash fixture</h1>
   <p class="tools">
     <input id="text-input" aria-label="text input" placeholder="type here">
+    <input id="text-input2" aria-label="second text input" placeholder="second input">
     <button id="btn">button</button>
   </p>
   <p id="p1">alpha beta gamma delta epsilon zeta eta theta iota kappa</p>
@@ -71,7 +72,18 @@
   <p id="p-brackets">(alpha beta) [gamma delta] {epsilon zeta}</p>
   <pre id="pre1">    indented line with trailing spaces    </pre>
   <p id="p-ko">플래시 한글 검색 테스트입니다. 플래시 점프.</p>
+  <p id="p-click"><a id="click-link" href="#clicked">click link target</a> and <button id="click-btn">click button target</button></p>
   <p id="p30">asperiores repellat sed ut perspiciatis unde omnis iste natus error sit voluptatem</p>
 </main>
+<script>
+  window.__clicks = [];
+  document.getElementById('click-link').addEventListener('click', function (e) {
+    e.preventDefault();
+    window.__clicks.push('link');
+  });
+  document.getElementById('click-btn').addEventListener('click', function () {
+    window.__clicks.push('button');
+  });
+</script>
 </body>
 </html>
