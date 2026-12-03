@@ -102,6 +102,15 @@ async function boot() {
   const s = await waitState((s) => s.mode === 'normal' && s.cursor && s.cursor.rect.width > 0, 8000, 'extension boot');
   return s;
 }
+async function activeEl() {
+  return page.evaluate(() => {
+    const host = document.getElementById('lazyvim-flash-host');
+    const shadow = host?.shadowRoot?.activeElement;
+    if (shadow) return 'shadow:' + (shadow.id || shadow.tagName);
+    const el = document.activeElement;
+    return el ? (el.id || el.tagName) : null;
+  });
+}
 function near(a, b, tol) { return Math.abs(a - b) <= tol; }
 
 // Chromium derives an unpacked extension's id from sha256(absolute path).
@@ -752,6 +761,146 @@ try {
     assert(s.mode === 'flash', `mode ${s.mode} after typing flash (premature jump)`);
     assert(s.flash.matchCount >= 4, `flash matchCount ${s.flash.matchCount}`);
     await key('Escape');
+  });
+
+  await step('T28 IME sink stays focused outside flash and vim keys still work', async () => {
+    await boot();
+    let a = await activeEl();
+    assert(a === 'shadow:flash-input', `sink not focused at boot: ${a}`);
+    const before = (await state()).cursor.absIndex;
+    await key('l');
+    assert((await state()).cursor.absIndex === before + 1, 'normal key did not work with sink focused');
+    await key('s');
+    await waitState((s) => s.mode === 'flash', 2000, 'flash');
+    await key('Escape');
+    await waitState((s) => s.mode === 'normal', 2000, 'flash exit');
+    a = await activeEl();
+    assert(a === 'shadow:flash-input', `sink lost focus after flash exit: ${a}`);
+    await page.locator('#text-input').click();
+    await page.waitForTimeout(120);
+    a = await activeEl();
+    assert(a === 'text-input', `page input did not take focus: ${a}`);
+    await page.keyboard.type('abc');
+    assert((await page.locator('#text-input').inputValue()) === 'abc', 'typing in page input failed');
+    await key('Escape');
+    await page.waitForTimeout(200);
+    a = await activeEl();
+    assert(a === 'shadow:flash-input', `Escape did not return focus to the sink: ${a}`);
+    const abs = (await state()).cursor.absIndex;
+    await key('j');
+    assert((await state()).cursor.absIndex !== abs, 'j did not work after returning to normal mode');
+  });
+
+  await step('T29 Enter clicks the element at the cursor', async () => {
+    await boot();
+    await page.locator('#p-click').scrollIntoViewIfNeeded();
+    await page.waitForTimeout(500);
+    await key('s');
+    await waitState((s) => s.mode === 'flash', 2000, 'flash for link');
+    await page.keyboard.type('click link', { delay: 45 });
+    let s = await waitState((s) => s.flash && s.flash.query === 'click link' && s.flash.hints.length >= 1, 3000, 'link query');
+    await key(s.flash.hints[0].label);
+    await waitState((s) => s.mode === 'normal', 2000, 'jump to link');
+    await page.evaluate(() => { window.__clicks = []; });
+    const hash0 = await page.evaluate(() => location.hash);
+    await key('Enter');
+    await page.waitForTimeout(200);
+    let clicks = await page.evaluate(() => window.__clicks);
+    assert(clicks.includes('link'), `Enter did not click the link: ${JSON.stringify(clicks)}`);
+    assert((await page.evaluate(() => location.hash)) === hash0, 'link navigation was not prevented');
+    await key('s');
+    await waitState((s) => s.mode === 'flash', 2000, 'flash for button');
+    await page.keyboard.type('click button', { delay: 45 });
+    s = await waitState((s) => s.flash && s.flash.query === 'click button' && s.flash.hints.length >= 1, 3000, 'button query');
+    await key(s.flash.hints[0].label);
+    await waitState((s) => s.mode === 'normal', 2000, 'jump to button');
+    await key('Enter');
+    await page.waitForTimeout(200);
+    clicks = await page.evaluate(() => window.__clicks);
+    assert(clicks.includes('button'), `Enter did not click the button: ${JSON.stringify(clicks)}`);
+  });
+
+  await step('T30 gi/gI focus inputs', async () => {
+    await boot();
+    assert((await activeEl()) === 'shadow:flash-input', 'sink should start focused');
+    await key('g'); await key('i');
+    await page.waitForTimeout(200);
+    assert((await activeEl()) === 'text-input', `gi focused ${await activeEl()}`);
+    await key('Escape');
+    await page.waitForTimeout(200);
+    assert((await activeEl()) === 'shadow:flash-input', 'Escape did not blur the input');
+    await key('g'); await key('I');
+    await page.waitForTimeout(200);
+    assert((await activeEl()) === 'text-input2', `gI focused ${await activeEl()}`);
+    await key('Escape');
+  });
+
+  await step('T31 jump-list panel shows entries and gJ toggles it', async () => {
+    await boot();
+    await page.locator('#p1').click({ position: { x: 4, y: 12 } });
+    await waitState((s) => s.cursor.text.includes('alpha beta gamma'), 3000, 'click p1');
+    await key('G');
+    await waitState((s) => s.cursor.lineIndex === s.index.lines - 1, 3000, 'G');
+    await key('Control+o');
+    let s = await waitState((s) => s.jumpList && s.jumpList.visible === true, 3000, 'jump panel visible');
+    assert(s.jumpList.back.length + s.jumpList.forward.length >= 1, 'jump list is empty');
+    await key('Control+i');
+    s = await waitState((s) => s.jumpList && s.jumpList.back.length >= 1, 3000, 'jump list back entry');
+    const panelText = await page.evaluate(() => {
+      const root = document.getElementById('lazyvim-flash-host').shadowRoot;
+      return root.getElementById('jump-panel')?.textContent || '';
+    });
+    assert(panelText.includes('alpha beta'), `jump panel text ${JSON.stringify(panelText)}`);
+    await page.waitForTimeout(2300);
+    s = await state();
+    assert(s.jumpList && s.jumpList.visible === false, 'jump panel did not auto-hide');
+    await key('g'); await key('J');
+    s = await waitState((s) => s.jumpList && s.jumpList.visible === true, 2000, 'gJ show');
+    await key('g'); await key('J');
+    s = await waitState((s) => s.jumpList && s.jumpList.visible === false, 2000, 'gJ hide');
+  });
+
+  await step('T32 arrows/Space/Home/End keep working with the sink focused', async () => {
+    await boot();
+    const start = await state();
+    await key('ArrowDown');
+    let s = await state();
+    assert(s.cursor.lineIndex > start.cursor.lineIndex, `ArrowDown line ${start.cursor.lineIndex} -> ${s.cursor.lineIndex}`);
+    await key('ArrowUp');
+    s = await state();
+    assert(s.cursor.lineIndex === start.cursor.lineIndex, `ArrowUp -> ${s.cursor.lineIndex}`);
+    await key('End');
+    s = await state();
+    assert(s.cursor.charIndex === s.cursor.text.length - 1, `End -> ${s.cursor.charIndex}`);
+    await key('Home');
+    s = await state();
+    assert(s.cursor.charIndex === 0, `Home -> ${s.cursor.charIndex}`);
+    const y0 = await page.evaluate(() => window.scrollY);
+    await key('Space');
+    await page.waitForTimeout(450);
+    const y1 = await page.evaluate(() => window.scrollY);
+    assert(y1 > y0 + 400, `Space scrollY ${y0} -> ${y1}`);
+    await key('Shift+Space');
+    await page.waitForTimeout(450);
+    const y2 = await page.evaluate(() => window.scrollY);
+    assert(near(y2, y0, 20), `Shift+Space scrollY ${y1} -> ${y2}`);
+  });
+
+  await step('T33 flash hints anchor on the word start and cover it', async () => {
+    await boot();
+    await key('s');
+    await waitState((s) => s.mode === 'flash', 2000, 'flash for word anchor');
+    await page.keyboard.type('las', { delay: 60 });
+    let s = await waitState((s) => s.flash && s.flash.query === 'las' && s.flash.hints.length >= 1, 3000, 'las query');
+    const h = s.flash.hints[0];
+    const cx = h.targetRect.x + h.targetRect.width / 2;
+    const cy = h.targetRect.y + h.targetRect.height / 2;
+    assert(near(h.labelRect.x + 8, cx, 2), `badge x ${h.labelRect.x} not centered on target ${cx}`);
+    assert(near(h.labelRect.y + 8, cy, 2), `badge y ${h.labelRect.y} not centered on target ${cy}`);
+    await key(h.label);
+    s = await waitState((s) => s.mode === 'normal', 2000, 'anchor jump');
+    assert(s.cursor.char === 'f' && s.cursor.text.toLowerCase().includes('flash'),
+      `anchor jump -> ${JSON.stringify(s.cursor.char)} ${JSON.stringify(s.cursor.text)}`);
   });
 
   // ---------------------------------------------------------------- T10 popup toggle

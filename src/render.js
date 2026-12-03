@@ -78,6 +78,27 @@
       font: 12px/1.35 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
       white-space: nowrap;
     }
+    .jump-panel {
+      position: fixed;
+      top: 14px;
+      right: 14px;
+      z-index: 10;
+      box-sizing: border-box;
+      width: max-content;
+      max-width: min(380px, calc(100vw - 28px));
+      padding: 9px 11px;
+      border: 1px solid #ff9d00;
+      border-radius: 6px;
+      background: rgba(24,22,19,.94);
+      color: #fff;
+      font: 11px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      pointer-events: none;
+      overflow: hidden;
+    }
+    .jump-panel[hidden] { display: none !important; }
+    .jump-title { margin-bottom: 4px; color: #ffb84d; font-weight: 700; }
+    .jump-row { overflow: hidden; text-overflow: ellipsis; white-space: pre; }
+    .jump-separator { margin-top: 3px; color: rgba(255,255,255,.48); }
   `;
 
   function setRect(element, rect, width = rect.width, height = rect.height) {
@@ -104,11 +125,17 @@
     const hints = document.createElement('div');
     const pill = document.createElement('div');
     const toast = document.createElement('div');
+    const jumpPanel = document.createElement('div');
+    jumpPanel.id = 'jump-panel';
+    jumpPanel.className = 'jump-panel';
+    jumpPanel.hidden = true;
     const flashInput = document.createElement('input');
+    flashInput.id = 'flash-input';
     flashInput.type = 'text';
     flashInput.autocomplete = 'off';
     flashInput.autocapitalize = 'off';
     flashInput.spellcheck = false;
+    flashInput.inputMode = 'text';
     flashInput.tabIndex = -1;
     flashInput.setAttribute('aria-hidden', 'true');
     flashInput.style.cssText =
@@ -117,7 +144,7 @@
     pill.className = 'pill';
     toast.className = 'toast';
     toast.hidden = true;
-    layer.append(matches, selections, cursor, hints, pill, toast, flashInput);
+    layer.append(matches, selections, cursor, hints, pill, toast, jumpPanel, flashInput);
     shadow.append(style, layer);
 
     const matchElements = [];
@@ -182,6 +209,47 @@
       lastToast = nextToast;
     }
 
+    function updateJumpPanel(data) {
+      const state = data.jumpList || { visible: false, back: [], forward: [] };
+      jumpPanel.hidden = !state.visible;
+      if (!state.visible) return;
+
+      const back = (state.back || []).slice(-10);
+      const forward = (state.forward || []).slice(0, Math.max(0, 10 - back.length));
+      const content = document.createDocumentFragment();
+      const title = document.createElement('div');
+      title.className = 'jump-title';
+      title.textContent = 'Jumps';
+      content.append(title);
+
+      if (!back.length && !forward.length) {
+        const empty = document.createElement('div');
+        empty.className = 'jump-row';
+        empty.textContent = 'No jumps yet';
+        content.append(empty);
+      } else {
+        for (let i = 0; i < back.length; i += 1) {
+          const row = document.createElement('div');
+          row.className = 'jump-row';
+          row.textContent = (i === back.length - 1 ? '▶ ' : '  ') + (back[i].text || '');
+          content.append(row);
+        }
+        if (forward.length) {
+          const separator = document.createElement('div');
+          separator.className = 'jump-separator';
+          separator.textContent = 'forward ─';
+          content.append(separator);
+          for (const entry of forward) {
+            const row = document.createElement('div');
+            row.className = 'jump-row';
+            row.textContent = '  ' + (entry.text || '');
+            content.append(row);
+          }
+        }
+      }
+      jumpPanel.replaceChildren(content);
+    }
+
     return {
       flashInput,
       render(data) {
@@ -204,6 +272,7 @@
         }
         pill.hidden = data.mode !== 'flash';
         updateToast(data.toastText);
+        updateJumpPanel(data);
       },
       updateCursor(data) {
         if (data.enabled) updateCursor(data);

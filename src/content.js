@@ -49,6 +49,9 @@
   const marks = new Map();
   const jumpBack = [];
   const jumpForward = [];
+  let jumpPanelPinned = false;
+  let jumpPanelTimer = 0;
+  let dispatchingCursorClick = false;
   let toastText = '';
   let toastTimer = 0;
   let lastState = null;
@@ -63,7 +66,7 @@
 
   function editableElement(element) {
     if (!(element instanceof Element)) return false;
-    if (element.matches('input, textarea, select')) return true;
+    if (element.matches('input, textarea, select, [role="textbox"]')) return true;
     return element.isContentEditable === true;
   }
 
@@ -81,6 +84,24 @@
       element = element.parentElement;
     }
     return false;
+  }
+
+  function isDocumentUnfocused() {
+    const active = document.activeElement;
+    return !active || active === document.body || active === document.documentElement;
+  }
+
+  function focusSink() {
+    if (!enabled || isEditable() || !isDocumentUnfocused()) return;
+    try {
+      flashInput.focus({ preventScroll: true });
+    } catch (_) {
+      flashInput.focus();
+    }
+  }
+
+  function scheduleSinkFocus() {
+    window.setTimeout(focusSink, 0);
   }
 
   function isVisualActive() {
@@ -188,7 +209,12 @@
       lastSearch: lastSearch ? { text: lastSearch.text, kind: lastSearch.kind } : null,
       marks: marks.size,
       jumpBack: jumpBack.length,
-      jumpForward: jumpForward.length
+      jumpForward: jumpForward.length,
+      jumpList: {
+        visible: isJumpPanelVisible(),
+        back: jumpDebugEntries(jumpBack),
+        forward: jumpDebugEntries(jumpForward, true)
+      }
     };
   }
 
@@ -210,7 +236,8 @@
       hints: renderCache.hints,
       flashQuery: renderCache.flashQuery,
       matchCount: renderCache.matchCount,
-      toastText
+      toastText,
+      jumpList: state.jumpList
     });
   }
 
@@ -292,6 +319,7 @@
   indexer.start(onIndexRebuild);
   indexer.rebuild();
   if (!cursorChar) cursorChar = root.Cursor.firstVisible(indexer);
+  focusSink();
   writeState('init');
 
   function setMode(nextMode) {
@@ -366,9 +394,59 @@
       root.Cursor.nearest(indexer, window.innerWidth / 2, window.innerHeight / 2, 300) || null;
   }
 
-  function pushJump(key = root.Cursor.keyFor(cursorChar)) {
+  function jumpEntryFor(key, character = cursorChar) {
+    if (!key) return null;
+    const currentKey = root.Cursor.keyFor(character);
+    const resolved = root.Cursor.find(indexer, key);
+    const source = resolved || (currentKey?.node === key.node && currentKey.start === key.start ? character : null);
+    const line = source ? indexer.lines[source.lineIndex] : null;
+    return {
+      key,
+      text: (line?.text || '').slice(0, 80),
+      line: source?.lineIndex ?? -1,
+      abs: source?.absIndex ?? -1
+    };
+  }
+
+  function jumpDebugEntries(entries, newestFirst = false) {
+    const recent = entries.slice(-8);
+    if (newestFirst) recent.reverse();
+    return recent.map(entry => ({ text: entry.text, line: entry.line }));
+  }
+
+  function isJumpPanelVisible() {
+    return enabled && (jumpPanelPinned || Boolean(jumpPanelTimer));
+  }
+
+  function closeJumpPanel() {
+    jumpPanelPinned = false;
+    window.clearTimeout(jumpPanelTimer);
+    jumpPanelTimer = 0;
+  }
+
+  function showJumpPanelTemporarily() {
+    if (jumpPanelPinned) return;
+    window.clearTimeout(jumpPanelTimer);
+    jumpPanelTimer = window.setTimeout(() => {
+      jumpPanelTimer = 0;
+      writeState();
+    }, 1800);
+  }
+
+  function toggleJumpPanel() {
+    if (jumpPanelPinned) {
+      closeJumpPanel();
+    } else {
+      window.clearTimeout(jumpPanelTimer);
+      jumpPanelTimer = 0;
+      jumpPanelPinned = true;
+    }
+    writeState('jump-panel');
+  }
+
+  function pushJump(key = root.Cursor.keyFor(cursorChar), snapshot = null) {
     if (!key) return;
-    jumpBack.push(key);
+    jumpBack.push(snapshot || jumpEntryFor(key));
     if (jumpBack.length > MAX_JUMPS) jumpBack.shift();
     jumpForward.length = 0;
   }
@@ -377,17 +455,19 @@
     const source = backward ? jumpBack : jumpForward;
     const destination = backward ? jumpForward : jumpBack;
     const currentKey = root.Cursor.keyFor(cursorChar);
+    const currentEntry = currentKey ? jumpEntryFor(currentKey) : null;
     while (source.length) {
-      const key = source[source.length - 1];
-      const target = resolveStoredKey(key);
+      const entry = source[source.length - 1];
+      const target = resolveStoredKey(entry.key);
       if (!target) {
         source.pop();
         continue;
       }
       source.pop();
-      if (currentKey) destination.push(currentKey);
+      if (currentEntry) destination.push(currentEntry);
       if (destination.length > MAX_JUMPS) destination.shift();
       setCursor(target);
+      showJumpPanelTemporarily();
       writeState(backward ? 'jump-back' : 'jump-forward');
       return true;
     }
@@ -740,6 +820,7 @@
     }
     let target = null;
     let originKey = null;
+    let originEntry = null;
     switch (action) {
       case '0': target = lineEdge(false); break;
       case '^': target = lineEdge(false, true); break;
@@ -749,6 +830,7 @@
         if (hasCount) target = lineByNumber(count - 1);
         else {
           originKey = root.Cursor.keyFor(cursorChar);
+          originEntry = jumpEntryFor(originKey, cursorChar);
           window.scrollTo({ top: 0, behavior: 'instant' });
           indexer.rebuild();
           target = lineByNumber(0);
@@ -758,6 +840,7 @@
         if (hasCount) target = lineByNumber(count - 1);
         else {
           originKey = root.Cursor.keyFor(cursorChar);
+          originEntry = jumpEntryFor(originKey, cursorChar);
           window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'instant' });
           indexer.rebuild();
           target = lineByNumber(indexer.lines.length - 1);
@@ -770,7 +853,7 @@
     }
     if (['gg', 'G'].includes(action) && !hasCount) {
       if (target && target !== cursorChar) {
-        pushJump(originKey);
+        pushJump(originKey, originEntry);
         setCursor(target);
       }
       writeState('move');
@@ -856,6 +939,27 @@
     }, 1200);
   }
 
+  function focusInput(last) {
+    const selector = 'input:not([type="hidden"]):not([disabled]):not([readonly]), ' +
+      'textarea:not([disabled]):not([readonly]), select:not([disabled]), ' +
+      '[contenteditable="true"], [role="textbox"]';
+    const targets = Array.from(document.querySelectorAll(selector)).filter(target => {
+      if (target.checkVisibility && !target.checkVisibility()) return false;
+      const rect = target.getBoundingClientRect();
+      return rect.width > 0 && rect.height > 0;
+    });
+    const target = last ? targets[targets.length - 1] : targets[0];
+    if (!target) {
+      showToast('No input found');
+      return true;
+    }
+    target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    target.focus();
+    showToast('Focused ' + (target.id || target.tagName.toLowerCase()));
+    writeState('focus-input');
+    return true;
+  }
+
   function enterVisual(linewise = false) {
     if (!cursorChar) return;
     visualAnchor = cursorChar;
@@ -894,7 +998,9 @@
     const returnMode = flash.returnMode;
     flash = null;
     setMode(returnMode);
+    closeJumpPanel();
     clearFlashInput();
+    focusSink();
     writeState(action);
   }
 
@@ -916,6 +1022,7 @@
     desiredX = null;
     clearFlashInput();
     ensureVisible();
+    focusSink();
     writeState('flash-jump');
   }
 
@@ -970,12 +1077,28 @@
     writeState('flash-type');
   }
 
-  flashInput.addEventListener('input', onFlashInput);
+  flashInput.addEventListener('input', event => {
+    if (mode === 'flash' && flash) onFlashInput(event);
+    else if (!event.isComposing) flashInput.value = '';
+    event.stopPropagation();
+  });
+  flashInput.addEventListener('compositionend', event => {
+    if (mode !== 'flash') flashInput.value = '';
+    event.stopPropagation();
+  });
   flashInput.addEventListener('keydown', event => event.stopPropagation());
-  flashInput.addEventListener('blur', () => {
+  flashInput.addEventListener('focusout', () => {
+    scheduleSinkFocus();
     window.setTimeout(() => {
       if (mode === 'flash' && host.shadowRoot.activeElement !== flashInput) exitFlash('flash-exit');
     }, 0);
+  });
+  document.addEventListener('focusout', event => {
+    if (isEditableTarget(event.target)) scheduleSinkFocus();
+  }, true);
+  window.addEventListener('focus', focusSink);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') focusSink();
   });
 
   function pushJumpTo(target, action) {
@@ -991,12 +1114,13 @@
     const mark = marks.get(name);
     if (!mark) return true;
     const currentKey = root.Cursor.keyFor(cursorChar);
+    const currentEntry = currentKey ? jumpEntryFor(currentKey) : null;
     const marked = resolveStoredKey(mark);
     if (!marked) return true;
     const target = exact ? marked : indexer.lines[marked.lineIndex]?.chars[0];
     if (!target) return true;
     if (!currentKey || target.node !== currentKey.node || target.start !== currentKey.start) {
-      if (currentKey) pushJump(currentKey);
+      if (currentEntry) pushJump(currentKey, currentEntry);
       setCursor(target);
     }
     writeState('mark-jump');
@@ -1073,6 +1197,11 @@
       if (key === 'g') return normalMotion('gg', count, hasCount);
       if (key === 'e' || key === 'E') return normalMotion(key === 'e' ? 'ge' : 'gE', count);
       if (key === '_') return normalMotion('g_', count);
+      if (key === 'J') {
+        toggleJumpPanel();
+        return true;
+      }
+      if (key === 'i' || key === 'I') return focusInput(key === 'I');
       return false;
     }
     if (prefix === 'z') {
@@ -1127,6 +1256,7 @@
   function escapeKey() {
     const hadPending = Boolean(pending);
     clearParser();
+    closeJumpPanel();
     if (mode === 'flash') {
       exitFlash('flash-exit');
     } else if (mode !== 'normal') {
@@ -1159,6 +1289,20 @@
 
   function onKeydown(event) {
     if (!enabled || event.defaultPrevented || event.altKey || event.metaKey) return;
+    if ((event.key === 'Escape' || event.code === 'Escape') &&
+        host.shadowRoot.activeElement !== flashInput && isEditable()) {
+      const active = document.activeElement;
+      clearParser();
+      closeJumpPanel();
+      if (active && typeof active.blur === 'function') active.blur();
+      clearFlashInput();
+      setMode('normal');
+      focusSink();
+      writeState('blur-input');
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
     if (mode === 'flash') {
       if (host.shadowRoot.activeElement !== flashInput && isEditable()) return;
       if (handleFlashKeydown(event)) {
@@ -1169,9 +1313,16 @@
     }
     if (isEditable()) return;
 
-    const action = keyAction(event);
+    let action = keyAction(event);
     if (action === 'Escape') {
       escapeKey();
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    if (action === 'Enter' && !event.ctrlKey &&
+        (mode === 'normal' || mode === 'visual' || mode === 'visual-line')) {
+      if (clickAtCursor()) writeState('click-at-cursor');
       event.preventDefault();
       event.stopPropagation();
       return;
@@ -1186,6 +1337,31 @@
       event.preventDefault();
       event.stopPropagation();
       return;
+    }
+
+    let pageScrollDirection = 0;
+    if (!event.ctrlKey) {
+      if (action === 'PageDown' || event.code === 'PageDown') pageScrollDirection = 1;
+      else if (action === 'PageUp' || event.code === 'PageUp') pageScrollDirection = -1;
+      else if (action === ' ' || event.code === 'Space') pageScrollDirection = event.shiftKey ? -1 : 1;
+    }
+    if (pageScrollDirection) {
+      const count = currentCount();
+      clearParser();
+      scrollFullPage(pageScrollDirection, count);
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+
+    if (!event.ctrlKey) {
+      if (action === 'ArrowLeft') action = 'h';
+      else if (action === 'ArrowRight') action = 'l';
+      else if (action === 'ArrowUp') action = 'k';
+      else if (action === 'ArrowDown') action = 'j';
+      else if (action === 'Home') action = '0';
+      else if (action === 'End') action = '$';
+      else if (action === 'Backspace') action = 'h';
     }
 
     if (countDigits && /^[0-9]$/.test(action)) {
@@ -1337,8 +1513,46 @@
     }
   }
 
+  function clickAtCursor() {
+    const rect = cursorRect();
+    const clientX = rect.left + rect.width / 2;
+    const clientY = rect.top + rect.height / 2;
+    const target = document.elementFromPoint(clientX, clientY);
+    if (!target || target === host || host.contains(target) || target.getRootNode() === host.shadowRoot) return false;
+
+    const eventInit = {
+      view: window,
+      bubbles: true,
+      cancelable: true,
+      composed: true,
+      clientX,
+      clientY,
+      button: 0,
+      detail: 1
+    };
+    dispatchingCursorClick = true;
+    try {
+      if (typeof window.PointerEvent === 'function') {
+        target.dispatchEvent(new window.PointerEvent('pointerdown', {
+          ...eventInit, buttons: 1, pointerId: 1, pointerType: 'mouse', isPrimary: true
+        }));
+      }
+      target.dispatchEvent(new MouseEvent('mousedown', { ...eventInit, buttons: 1 }));
+      if (typeof window.PointerEvent === 'function') {
+        target.dispatchEvent(new window.PointerEvent('pointerup', {
+          ...eventInit, buttons: 0, pointerId: 1, pointerType: 'mouse', isPrimary: true
+        }));
+      }
+      target.dispatchEvent(new MouseEvent('mouseup', { ...eventInit, buttons: 0 }));
+      target.dispatchEvent(new MouseEvent('click', { ...eventInit, buttons: 0 }));
+    } finally {
+      dispatchingCursorClick = false;
+    }
+    return true;
+  }
+
   function onClick(event) {
-    if (!enabled || mode !== 'normal' || isEditableTarget(event.target)) return;
+    if (!enabled || dispatchingCursorClick || mode !== 'normal' || isEditableTarget(event.target)) return;
     indexer.rebuild();
     const withinRadius = nearestOnScreen(event.clientX, event.clientY, 120, true);
     cursorChar = withinRadius || nearestOnScreen(event.clientX, event.clientY, Infinity, true);
@@ -1368,13 +1582,15 @@
     enabled = next;
     if (!enabled) {
       clearParser();
-      if (flash) clearFlashInput();
+      closeJumpPanel();
+      clearFlashInput();
       setMode('normal');
       indexer.setEnabled(false);
       writeState('toggle');
     } else {
       indexer.setEnabled(true);
       indexer.rebuild();
+      focusSink();
       writeState('toggle');
     }
   }

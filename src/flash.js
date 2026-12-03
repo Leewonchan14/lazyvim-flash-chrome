@@ -2,6 +2,7 @@
   'use strict';
 
   const LABELS = 'asdfghjklqwertyuiopzxcvbnm';
+  const WORD_CHARACTER = /[\p{L}\p{N}_]/u;
 
   function asRect(rect) {
     return {
@@ -39,7 +40,18 @@
         ends.push(end);
       }
     }
-    return { value, starts, ends };
+    return { value, starts, ends, segments };
+  }
+
+  function segmentIndexAt(segments, start) {
+    let low = 0;
+    let high = segments.length;
+    while (low < high) {
+      const middle = (low + high) >>> 1;
+      if (segments[middle].start < start) low = middle + 1;
+      else high = middle;
+    }
+    return low < segments.length && segments[low].start === start ? low : -1;
   }
 
   function inBounds(rect, bounds) {
@@ -62,6 +74,8 @@
     };
     const matches = [];
     const continuations = new Set();
+    const hintCandidates = [];
+    const hintCandidatesByNode = new Map();
     const range = document.createRange();
     for (const info of index.nodes) {
       if (!info.node.isConnected || info.node.nodeValue.slice(0, info.endOffset) !== info.text) continue;
@@ -76,8 +90,8 @@
         if (start === undefined || end === undefined || end <= start) continue;
         const character = index.charAtOffset(info.node, start);
         if (!character) continue;
-        const target = index.getRangeRect(info.node, character.start, character.end);
-        if (!target || (!includeOffscreen && !inBounds(target, bounds))) continue;
+        const matchTarget = index.getRangeRect(info.node, character.start, character.end);
+        if (!matchTarget || (!includeOffscreen && !inBounds(matchTarget, bounds))) continue;
 
         let rects = [];
         try {
@@ -89,17 +103,54 @@
           continue;
         }
         if (!rects.length) continue;
+
+        let anchorPosition = segmentIndexAt(folded.segments, start);
+        if (anchorPosition < 0) continue;
+        if (WORD_CHARACTER.test(folded.segments[anchorPosition].text)) {
+          while (anchorPosition > 0 && WORD_CHARACTER.test(folded.segments[anchorPosition - 1].text)) {
+            anchorPosition -= 1;
+          }
+        }
+        const anchorSegment = folded.segments[anchorPosition];
+        const anchorEnd = folded.segments[anchorPosition + 1]?.start ?? info.text.length;
+        const anchorRect = index.getRangeRect(info.node, anchorSegment.start, anchorEnd);
+        if (!anchorRect) continue;
+        const indexedAnchor = index.charAtOffset(info.node, anchorSegment.start);
+        const anchorChar = indexedAnchor?.start === anchorSegment.start ? indexedAnchor : {
+          ...character,
+          start: anchorSegment.start,
+          end: anchorEnd,
+          text: anchorSegment.text,
+          rect: anchorRect
+        };
+
         const continuation = info.text[end];
         if (continuation !== undefined) {
           continuations.add(caseSensitive ? continuation : foldLatin(continuation));
         }
-        matches.push({
+        const item = {
           char: character,
+          anchorChar,
+          anchorDistance: Math.abs(anchorChar.absIndex - anchorAbs),
           text: info.text.slice(start, end),
-          targetRect: asRect(target),
+          targetRect: asRect(anchorRect),
           rects,
           distance: Math.abs(character.absIndex - anchorAbs)
-        });
+        };
+        matches.push(item);
+
+        let nodeAnchors = hintCandidatesByNode.get(info.node);
+        if (!nodeAnchors) {
+          nodeAnchors = new Map();
+          hintCandidatesByNode.set(info.node, nodeAnchors);
+        }
+        const candidatePosition = nodeAnchors.get(anchorSegment.start);
+        if (candidatePosition === undefined) {
+          nodeAnchors.set(anchorSegment.start, hintCandidates.length);
+          hintCandidates.push(item);
+        } else if (item.distance < hintCandidates[candidatePosition].distance) {
+          hintCandidates[candidatePosition] = item;
+        }
       }
     }
 
@@ -109,19 +160,21 @@
     }
     if (!allowedLabels) allowedLabels = LABELS;
 
-    const nearest = matches.slice().sort((a, b) => a.distance - b.distance ||
-      a.char.absIndex - b.char.absIndex).slice(0, allowedLabels.length);
+    const nearest = hintCandidates.slice().sort((a, b) => a.anchorDistance - b.anchorDistance ||
+      a.anchorChar.absIndex - b.anchorChar.absIndex).slice(0, allowedLabels.length);
     const hints = nearest.map((item, position) => {
       const width = 16;
       const height = 16;
-      const left = Math.max(0, Math.min(window.innerWidth - width, item.targetRect.left - width - 2));
-      const top = Math.max(0, Math.min(window.innerHeight - height, item.targetRect.top - height - 2));
+      const left = Math.max(0, Math.min(window.innerWidth - width,
+        item.targetRect.left + item.targetRect.width / 2 - width / 2));
+      const top = Math.max(0, Math.min(window.innerHeight - height,
+        item.targetRect.top + item.targetRect.height / 2 - height / 2));
       return {
         label: allowedLabels[position],
         text: item.text,
         targetRect: item.targetRect,
         labelRect: { x: left, y: top, left, top, right: left + width, bottom: top + height, width, height },
-        match: item
+        match: { ...item, char: item.anchorChar }
       };
     });
 
