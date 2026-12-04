@@ -32,7 +32,34 @@ chrome.commands.onCommand.addListener(command => {
   toggleEnabled().catch(() => {});
 });
 
+function openOptionsPage() {
+  return new Promise(resolve => {
+    try {
+      if (typeof chrome.runtime.openOptionsPage !== 'function') {
+        resolve(false);
+        return;
+      }
+      chrome.runtime.openOptionsPage(() => {
+        const failed = Boolean(chrome.runtime.lastError);
+        resolve(!failed);
+      });
+    } catch (_) {
+      resolve(false);
+    }
+  });
+}
+
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (message?.type === 'vimflash:options') {
+    openOptionsPage().then(opened => {
+      try {
+        sendResponse({ ok: opened });
+      } catch (_) {
+        // The sender may have closed before the response was delivered.
+      }
+    });
+    return true;
+  }
   if (message?.type !== 'vimflash:toggle') return;
   toggleEnabled().then(enabled => {
     try {

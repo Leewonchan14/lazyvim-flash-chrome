@@ -28,6 +28,7 @@
         "src/cursor.js",
         "src/visual.js",
         "src/flash.js",
+        "src/help.js",
         "src/content.js"
       ],
       "run_at": "document_idle",
@@ -35,6 +36,10 @@
     }
   ],
   "background": {"service_worker": "src/background.js"},
+  "options_ui": {
+    "page": "options/options.html",
+    "open_in_tab": true
+  },
   "commands": {
     "toggle-enabled": {
       "suggested_key": {"default": "Alt+Shift+L", "mac": "Alt+Shift+L"},

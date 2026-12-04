@@ -4,6 +4,7 @@
   const checkbox = document.getElementById('enabled');
   const status = document.getElementById('status');
   const hint = document.getElementById('hint');
+  const optionsButton = document.getElementById('options');
   let available = false;
 
   const isMac = /Mac|iPhone|iPad/.test(navigator.userAgentData?.platform || navigator.platform || '');
@@ -64,5 +65,14 @@
     } catch (_) {
       setStatus(!enabled, 'Could not save setting');
     }
+  });
+
+  optionsButton?.addEventListener('click', () => {
+    try {
+      chrome.runtime.openOptionsPage();
+    } catch (_) {
+      // The frame may not expose the options API; closing still dismisses the popup.
+    }
+    window.close();
   });
 })();
