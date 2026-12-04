@@ -39,7 +39,7 @@ Chrome MV3 확장 프로그램으로, 일반 웹 페이지에서 Vim 방식으�
 | `gi` / `gI` · `Esc` | 첫/마지막 입력 요소에 포커스; `Esc`는 IME 싱크로 복귀합니다. |
 | 방향키 · `Home` / `End` · `Backspace` · `Space` | Vim 이동 및 페이지 스크롤 |
 
-일반 모드 커서는 페이지 텍스트에서 마우스로 클릭해 이동할 수도 있습니다. `Enter`는 일반/비주얼 모드에서 커서 위치를 클릭하고, `gi` / `gI`는 첫/마지막 입력 요소에 포커스를 둡니다. Escape로 입력 요소에서 빠져나오면 IME 싱크로 돌아갑니다. 입력 필드나 편집 가능한 영역에 포커스가 있으면 키 입력을 가로채지 않습니다. 한/영 입력기는 플래시 외부에서도 확장 프로그램이 활성화된 동안 동작합니다. 모달(`dialog`/`aria-modal`) 안에서도 커서·플래시가 동작하며, 모달이 열리면 포커스가 IME 싱크로 이동합니다. 한글 모드에서 `s`로 진입할 때 조합 중이던 자모(`ㄴ` 등)는 버려집니다. 플래시 힌트 라벨은 현재 검색어를 이어붙일 수 있는 문자를 피해서 배정됩니다(flash.nvim 규칙).
+일반 모드 커서는 페이지 텍스트에서 마우스로 클릭해 이동할 수도 있습니다. `Enter`는 일반/비주얼 모드에서 커서 위치를 클릭하고, `gi` / `gI`는 첫/마지막 입력 요소에 포커스를 둡니다. Escape로 입력 요소에서 빠져나오면 IME 싱크로 돌아갑니다. 입력 필드나 편집 가능한 영역에 포커스가 있으면 키 입력을 가로채지 않습니다. **사이트·브라우저 단축키(`Cmd/Ctrl+K`, `Ctrl+Shift+P`, `Alt+K` 등)는 IME 싱크가 포커스여도 페이지로 전달됩니다.** 확장이 의도적으로 소유한 `Ctrl+d/u/f/b/e/y/o/i`만 가로챕니다. 한/영 입력기는 플래시 외부에서도 확장 프로그램이 활성화된 동안 동작합니다. 모달(`dialog`/`aria-modal`) 안에서도 커서·플래시가 동작하며, 모달이 열리면 포커스가 IME 싱크로 이동합니다. 한글 모드에서 `s`로 진입할 때 조합 중이던 자모(`ㄴ` 등)는 버려집니다. 플래시 힌트 라벨은 현재 검색어를 이어붙일 수 있는 문자를 피해서 배정됩니다(flash.nvim 규칙).
 
 ## 제한 사항
 
@@ -59,9 +59,11 @@ Chrome MV3 확장 프로그램으로, 일반 웹 페이지에서 Vim 방식으�
 ```sh
 cd tests
 npm install
-npm test        # xvfb-run -a -s '-screen 0 1400x900x24' node e2e.mjs
+npm test              # 40 E2E checks
+npm run test:matrix   # 591-case matrix
 ```
 
 - 픽스처: `tests/fixture.html` · 스크린샷: `tests/artifacts/` · 다른 Chromium 경로는 `CHROME_PATH=`로 지정.
+- **591-case matrix**: shortcuts 141, motions 188, flash 136, scroll 31, modal 19, input 16, shadow/iframe 7, IME 53 — 전부 통과. 결과 `tests/artifacts/matrix-results.json`.
 - 디버그 상태: `<lazyvim-flash-host data-vimflash-state="…">`가 모드·커서·플래시 힌트·선택 영역을 JSON으로 노출합니다.
 - 한/영 실기 테스트: [`docs/ime-testing.md`](docs/ime-testing.md) — 수동 체크리스트, Windows PowerShell(`VK_HANGUL`), Linux IBus, CDP 조합 매트릭스.
