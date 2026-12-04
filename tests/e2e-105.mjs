@@ -9,7 +9,7 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const EXT = ROOT;
+const EXT = process.env.EXT || ROOT;
 const FIXTURE = path.join(ROOT, 'tests', 'fixture.html');
 const CHROME = process.env.CHROME_PATH || '/home/ubuntu/.hermes/tools/chromium-1208/chrome-linux/chrome';
 const PORT = Number(process.env.PORT || 8937);
