@@ -63,6 +63,9 @@
   let dispatchingCursorClick = false;
   let toastText = '';
   let toastTimer = 0;
+  let offscreenTimer = 0;
+  let offscreenPending = false;
+  let offscreenToken = 0;
   let lastState = null;
   let lastKeyCode = '';
   let modalElement = null;
@@ -175,6 +178,79 @@
     );
   }
 
+  function resetOffscreenAttempt() {
+    // The debug flags stay sticky for the flash session; only the query that
+    // was already attempted is forgotten so a new query may try again.
+    if (flash) flash.offscreenQuery = '';
+  }
+
+  function cancelOffscreenScroll() {
+    offscreenToken += 1;
+    offscreenPending = false;
+    clearTimeout(offscreenTimer);
+    offscreenTimer = 0;
+  }
+
+  function finishOffscreenScroll(token, query, found) {
+    offscreenPending = false;
+    if (token !== offscreenToken) return;
+    if (mode !== 'flash' || !flash) return;
+    indexer.rebuild();
+    refreshFlash();
+    if (flash.results.matchCount > 0) {
+      flash.offscreenScrolled = true;
+      flash.offscreenFound = Math.max(flash.offscreenFound || 0, found);
+      showToast('Scrolled to nearest match');
+      writeState('flash-offscreen');
+      return;
+    }
+    if (flash.query === query) {
+      writeState('flash-type');
+      return;
+    }
+    maybeScrollOffscreen();
+  }
+
+  function maybeScrollOffscreen() {
+    if (!flash || mode !== 'flash') return;
+    if (offscreenPending) return;
+    if (flash.composing || sinkComposing) return;
+    if (Array.from(flash.query).length < 2) return;
+    if (flash.results.matchCount !== 0) return;
+    if (flash.offscreenQuery === flash.query) return;
+    if (!root.Offscreen) return;
+    const found = root.Offscreen.findNearest(
+      indexer.root || document.body,
+      flash.query,
+      cursorRect()
+    );
+    flash.offscreenQuery = flash.query;
+    if (!found || !found.element) {
+      flash.offscreenFound = 0;
+      showToast('No matches');
+      writeState('flash-type');
+      return;
+    }
+    flash.offscreenFound = 1;
+    try {
+      found.element.scrollIntoView({ block: 'center', inline: 'nearest' });
+    } catch (_) {
+      try {
+        found.element.scrollIntoView();
+      } catch (_) {
+        // Scrolling is best-effort in synthetic documents.
+      }
+    }
+    const token = ++offscreenToken;
+    const query = flash.query;
+    offscreenPending = true;
+    clearTimeout(offscreenTimer);
+    offscreenTimer = window.setTimeout(() => {
+      offscreenTimer = 0;
+      finishOffscreenScroll(token, query, 1);
+    }, 200);
+  }
+
   function stateObject() {
     const rect = cursorRect();
     const line = cursorChar ? indexer.lines[cursorChar.lineIndex] : null;
@@ -233,6 +309,9 @@
         matchCount: flash.results.matchCount,
         returnMode: flash.returnMode,
         composing: Boolean(flash.composing),
+        offscreenScrolled: Boolean(flash.offscreenScrolled),
+        offscreenFound: flash.offscreenFound || 0,
+        offscreenQuery: flash.offscreenQuery || '',
         hints
       } : null,
       visual: selection ? {
@@ -1356,6 +1435,9 @@
       composing: false,
       entryAt: performance.now(),
       entryCode: lastKeyCode,
+      offscreenScrolled: false,
+      offscreenFound: 0,
+      offscreenQuery: '',
       results: { matches: [], hints: [], matchCount: 0 }
     };
     mode = 'flash';
@@ -1406,6 +1488,7 @@
 
   function exitFlash(action = 'flash-exit') {
     if (!flash) return;
+    cancelOffscreenScroll();
     clearParser();
     const returnMode = flash.returnMode;
     const wasComposing = Boolean(flash.composing || sinkComposing);
@@ -1488,6 +1571,7 @@
     const previous = flash.query;
     const inEntryGuard = performance.now() < flash.entryAt + ENTRY_GUARD_MS;
     flash.query = next;
+    if (next !== previous) resetOffscreenAttempt();
     refreshFlash();
     const guardClear = inEntryGuard && (next === '' || isLoneJamo(next));
     const residueClear = fromCompositionEnd && isLoneJamo(next) && flash.results.matchCount === 0;
@@ -1495,6 +1579,7 @@
       cancelImeComposition();
       flash.query = '';
       refreshFlash();
+      resetOffscreenAttempt();
       writeState('flash-type');
       return;
     }
@@ -1503,6 +1588,7 @@
       exitFlash('flash-exit');
       return;
     }
+    maybeScrollOffscreen();
     writeState('flash-type');
   }
 
