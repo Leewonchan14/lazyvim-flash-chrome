@@ -48,6 +48,8 @@
   let desiredX = null;
   let visualAnchor = null;
   let flash = null;
+  let sinkComposing = false;
+  let cancelingIme = false;
   let pending = '';
   let pendingPrefix = '';
   let countDigits = '';
@@ -1347,14 +1349,37 @@
     }
   }
 
+  function cancelImeComposition() {
+    if (cancelingIme) return;
+    const wasFocused = host.shadowRoot.activeElement === flashInput;
+    cancelingIme = true;
+    try {
+      flashInput.blur();
+      flashInput.value = '';
+      if (wasFocused) {
+        try {
+          flashInput.focus({ preventScroll: true });
+        } catch (_) {
+          flashInput.focus();
+        }
+      }
+    } finally {
+      sinkComposing = false;
+      if (flash) flash.composing = false;
+      cancelingIme = false;
+    }
+  }
+
   function exitFlash(action = 'flash-exit') {
     if (!flash) return;
     clearParser();
     const returnMode = flash.returnMode;
+    const wasComposing = Boolean(flash.composing || sinkComposing);
     flash = null;
     setMode(returnMode);
     closeJumpPanel();
-    clearFlashInput();
+    if (wasComposing) cancelImeComposition();
+    else clearFlashInput();
     focusSink();
     writeState(action);
   }
@@ -1367,6 +1392,7 @@
 
   function jumpToFlash(character) {
     if (!flash || !character) return;
+    if (flash.composing || sinkComposing) cancelImeComposition();
     const returnMode = flash.returnMode;
     const query = flash.query;
     if (character !== cursorChar) pushJump();
@@ -1385,11 +1411,7 @@
     if (!flash) return false;
     if (isImeToggleKey(event)) return false;
     if (event.key === 'Escape' || event.code === 'Escape') {
-      if (flash.composing || event.isComposing) {
-        flashInput.value = '';
-        flash.query = '';
-        flash.composing = false;
-      }
+      if (flash.composing || event.isComposing) cancelImeComposition();
       exitFlash('flash-exit');
       return true;
     }
@@ -1436,7 +1458,7 @@
     const guardClear = inEntryGuard && (next === '' || isLoneJamo(next));
     const residueClear = fromCompositionEnd && isLoneJamo(next) && flash.results.matchCount === 0;
     if (guardClear || residueClear) {
-      flashInput.value = '';
+      cancelImeComposition();
       flash.query = '';
       refreshFlash();
       writeState('flash-type');
@@ -1451,6 +1473,10 @@
   }
 
   flashInput.addEventListener('input', event => {
+    if (cancelingIme) {
+      event.stopPropagation();
+      return;
+    }
     if (mode === 'flash' && flash) {
       if (!event.isComposing) flash.composing = false;
       syncFlashQuery(event);
@@ -1459,13 +1485,23 @@
     }
     event.stopPropagation();
   });
-  flashInput.addEventListener('compositionstart', () => {
+  flashInput.addEventListener('compositionstart', event => {
+    if (cancelingIme) {
+      event.stopPropagation();
+      return;
+    }
+    sinkComposing = true;
     if (mode === 'flash' && flash) {
       flash.composing = true;
       writeState('flash-type');
     }
   });
   flashInput.addEventListener('compositionend', event => {
+    if (cancelingIme) {
+      event.stopPropagation();
+      return;
+    }
+    sinkComposing = false;
     if (mode === 'flash' && flash) {
       flash.composing = false;
       syncFlashQuery(event, true);

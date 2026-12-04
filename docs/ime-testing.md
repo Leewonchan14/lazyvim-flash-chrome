@@ -76,7 +76,9 @@ $before = [ImeKey]::GetKeyboardLayout($tid)
 Start-Sleep -Milliseconds 300
 $after = [ImeKey]::GetKeyboardLayout($tid)
 "{0:X4} -> {1:X4}" -f $before.ToInt64(), $after.ToInt64()
-# 0412(한국어) <-> 0409(영어)로 바뀌면 OS 전환 성공
+# 0412(한국어) ↔ 0409(영어)로 바뀌면 레이아웃 전환 성공.
+# 단, Microsoft 입력기의 한/영은 레이아웃 ID가 0412로 유지된 채 한/A만 바뀔 수 있으므로,
+# 실제 판정은 아래처럼 실제 타이핑 결과(ㄴ/플래시 vs s/vmffotl)로 한다.
 ```
 
 ```js
@@ -147,3 +149,24 @@ await cdp.send('Input.insertText', { text: '플래시' });
 - [ ] `Esc` 후 재진입 시 쿼리가 비어 있고, 다시 한/영 전환이 된다.
 - [ ] 모달 안에서도 `s` → 힌트 → 점프가 되고, 모달 입력창 `Esc` 후 전환이 된다.
 - [ ] 페이지 입력창의 한글 입력과 페이지 텍스트가 깨지지 않는다.
+
+## 6. 실제 Windows 검증 기록 (2026-12-04)
+
+Windows 11 26200 · Microsoft 입력기(`ko`, `0412`) · Chrome for Testing 145(Playwright Chromium
+1255) · 사용자 콘솔 세션(session 1)에서 실제 `VK_HANGUL` 키로 검증했다.
+
+- 실제 Han/Eng 키로 A 런은 **한국어**, B 런은 **영어**로 전환됐다.
+- 한국어 런: 실제 키 `ㅍ(V) ㅡ(M) ㄹ(F) ㄹ(F) ㅐ(O) ㅅ(T) ㅣ(L)` → `플래시`,
+  `matchCount 2`, 힌트 2개. 플래시 진입 쿼리는 `""` (진입 `ㄴ` 없음).
+- 영어 런: 같은 실제 키 → `VMFFOTL`(Caps Lock ON), `matchCount 0`. 진입 쿼리는 `""`.
+- 두 런 모두 IME 싱크(`#flash-input`)가 포커스를 유지했고 pageerror는 0이었다.
+- `GetKeyboardLayout`은 두 런 모두 `0x04120412`였다. **Microsoft 입력기의 한/영은 레이아웃 ID를
+  바꾸지 않는다.** 전환 판정은 레이아웃 ID가 아니라 실제 조합 결과(`플래시` vs `VMFFOTL`)로 해야 한다.
+- Caps Lock이 켜져 있으면 영어 물리 `s`는 `S`로 들어간다. 이 확장은 Vim `S`(substitute)를 지원하지
+  않으므로 플래시 진입이 아니다. 위 테스트는 Caps Lock과 무관한 Playwright `s`로 진입하고,
+  한/영 전환과 조합은 실제 키로 검증했다. Caps Lock을 끄면 물리 `s`도 플래시로 들어간다.
+- 2-set에서 `플래시`는 **ㄹ 두 번**이다: `ㅍ(V) ㅡ(M) ㄹ(F) ㄹ(F) ㅐ(O) ㅅ(T) ㅣ(L)`.
+  한 번만 보내면 `프래시`가 되어 매치가 0이다.
+- 이 검증에서 실제 OS 조합이 `Escape` 뒤에도 남아 다음 `s`를 `isComposing`으로 삼키는 문제를
+  발견했고, 확장은 flash 진입/종료 시 `blur()` + `focus()`로 조합을 취소하도록 수정했다.
+
