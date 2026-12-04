@@ -1,5 +1,7 @@
 # LazyVim Flash
 
+<p align="center"><img src="icons/icon128.png" width="96" height="96" alt="LazyVim Flash icon"></p>
+
 Chrome MV3 확장 프로그램으로, 일반 웹 페이지에서 Vim 방식으로 텍스트 커서를 이동하고 `s` 또는 `/` 플래시 힌트로 보이는 텍스트를 빠르게 찾습니다. 외부 라이브러리나 빌드 단계는 없습니다.
 
 ## 스크린샷
