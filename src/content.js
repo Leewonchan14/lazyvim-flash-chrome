@@ -15,7 +15,7 @@
     'dialog[open], [aria-modal="true"], [role="dialog"], [role="alertdialog"]';
   const COUNTABLE_MOTIONS = new Set([
     'h', 'j', 'k', 'l', 'w', 'W', 'b', 'B', 'e', 'E', 'ge', 'gE',
-    'G', '{', '}', '*', '#', 'n', 'N'
+    'G', '{', '}', '*', '#', 'n', 'N', '$', ';', ',', '(', ')'
   ]);
   const REPEATED_MOTIONS = new Set([
     'h', 'j', 'k', 'l', 'w', 'W', 'b', 'B', 'e', 'E', 'ge', 'gE', '{', '}'
@@ -841,16 +841,27 @@
     return starts;
   }
 
-  function moveSentence(direction) {
+  function moveSentence(direction, count = 1) {
     if (!cursorChar) return null;
     const starts = sentenceStarts();
-    if (direction > 0) {
-      const position = starts.find(start => start > cursorChar.absIndex);
-      return position === undefined ? null : indexer.chars[position];
+    let position = cursorChar.absIndex;
+    let target = null;
+    for (let step = 0; step < count; step += 1) {
+      let next = -1;
+      if (direction > 0) {
+        const found = starts.find(start => start > position);
+        if (found === undefined) break;
+        next = found;
+      } else {
+        let currentSentence = -1;
+        for (let i = 0; i < starts.length && starts[i] <= position; i += 1) currentSentence = i;
+        if (currentSentence <= 0) break;
+        next = starts[currentSentence - 1];
+      }
+      position = next;
+      target = indexer.chars[next];
     }
-    let currentSentence = -1;
-    for (let i = 0; i < starts.length && starts[i] <= cursorChar.absIndex; i += 1) currentSentence = i;
-    return currentSentence > 0 ? indexer.chars[starts[currentSentence - 1]] : null;
+    return target;
   }
 
   const BRACKET_OPEN = new Map([['(', ')'], ['[', ']'], ['{', '}']]);
@@ -926,8 +937,18 @@
     for (let i = 0; i < count; i += 1) {
       let next = null;
       switch (action) {
-        case 'h': next = indexer.chars[cursorChar.absIndex - 1] || null; break;
-        case 'l': next = indexer.chars[cursorChar.absIndex + 1] || null; break;
+        case 'h':
+          next = cursorChar.charIndex === 0
+            ? null
+            : (indexer.chars[cursorChar.absIndex - 1] || null);
+          break;
+        case 'l': {
+          const line = indexer.lines[cursorChar.lineIndex];
+          next = !line || cursorChar.charIndex === line.chars.length - 1
+            ? null
+            : (indexer.chars[cursorChar.absIndex + 1] || null);
+          break;
+        }
         case 'j': next = moveVertical(1) || scrollEdge(1); break;
         case 'k': next = moveVertical(-1) || scrollEdge(-1); break;
         case 'w': next = moveWordForward(); break;
@@ -967,7 +988,17 @@
     switch (action) {
       case '0': target = lineEdge(false); break;
       case '^': target = lineEdge(false, true); break;
-      case '$': target = lineEdge(true); break;
+      case '$':
+        if (hasCount && cursorChar) {
+          const line = indexer.lines[Math.min(
+            indexer.lines.length - 1,
+            cursorChar.lineIndex + count - 1
+          )];
+          target = line?.chars[line.chars.length - 1] || null;
+        } else {
+          target = lineEdge(true);
+        }
+        break;
       case 'g_': target = lineEdge(true, true); break;
       case 'gg':
         if (hasCount) target = lineByNumber(count - 1);
@@ -1018,7 +1049,7 @@
       writeState('move');
       return true;
     }
-    if (action === '(' || action === ')') return applyJump(moveSentence(action === ')' ? 1 : -1), 'move');
+    if (action === '(' || action === ')') return applyJump(moveSentence(action === ')' ? 1 : -1, count), 'move');
     if (action === '%') return applyJump(findBracketMatch(), 'move');
     if (['H', 'M', 'L'].includes(action)) return applyJump(target, 'move', false);
     if (['gg', 'G'].includes(action)) return applyJump(target, 'move');
@@ -1761,6 +1792,8 @@
       return;
     }
     if (event.ctrlKey) {
+      // Shift+Ctrl chords belong to the page; no extension binding uses them.
+      if (event.shiftKey) return;
       // Only the intentional Ctrl+d/u/f/b/e/y/o/i bindings are consumed; every
       // other Ctrl chord belongs to the page/browser, even mid-prefix or count.
       const controlAction = String(action == null ? '' : action).toLowerCase();
