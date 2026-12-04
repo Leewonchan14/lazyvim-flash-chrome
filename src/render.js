@@ -37,15 +37,18 @@
     }
     .hint {
       z-index: 7;
-      width: 16px;
-      height: 16px;
+      width: var(--lv-hint-size, 16px);
+      height: var(--lv-hint-size, 16px);
       display: flex;
       align-items: center;
       justify-content: center;
-      border-radius: 4px;
+      border-radius: calc(var(--lv-hint-size, 16px) / 4);
       background: #ff9d00;
       color: #241700;
-      font: 700 11px/16px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-weight: 700;
+      font-size: var(--lv-hint-font, 11px);
+      line-height: var(--lv-hint-size, 16px);
       box-shadow: 0 1px 3px rgba(0,0,0,.35);
     }
     .hint[hidden] { display: none !important; }
@@ -150,8 +153,20 @@
     const matchElements = [];
     const selectionElements = [];
     const hintElements = [];
+    let hintSize = 16;
     let lastPill = '';
     let lastToast = '';
+
+    function applyHintSize(value) {
+      const parsed = Number(value);
+      hintSize = Number.isFinite(parsed)
+        ? Math.min(24, Math.max(12, Math.round(parsed)))
+        : 16;
+      layer.style.setProperty('--lv-hint-size', hintSize + 'px');
+      layer.style.setProperty('--lv-hint-font', Math.max(9, Math.round(hintSize * 0.7)) + 'px');
+    }
+
+    applyHintSize(hintSize);
 
     function updateRects(container, elements, rects, className) {
       while (elements.length < rects.length) {
@@ -184,7 +199,18 @@
           const hint = hintData[i];
           element.hidden = false;
           if (element.textContent !== hint.label) element.textContent = hint.label;
-          setRect(element, hint.labelRect, 16, 16);
+          const label = hint.labelRect;
+          const labelLeft = label.left ?? label.x ?? 0;
+          const labelTop = label.top ?? label.y ?? 0;
+          const labelWidth = label.width || 16;
+          const labelHeight = label.height || 16;
+          const rect = {
+            left: labelLeft + (labelWidth - hintSize) / 2,
+            top: labelTop + (labelHeight - hintSize) / 2,
+            width: hintSize,
+            height: hintSize
+          };
+          setRect(element, rect, hintSize, hintSize);
         } else {
           element.hidden = true;
         }
@@ -278,6 +304,9 @@
       },
       updateCursor(data) {
         if (data.enabled) updateCursor(data);
+      },
+      setHintSize(value) {
+        applyHintSize(value);
       },
       setToast(text) {
         updateToast(text);

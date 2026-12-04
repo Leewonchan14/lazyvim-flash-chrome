@@ -37,6 +37,8 @@
 
   let enabled = true;
   let mode = 'normal';
+  let helpOpen = false;
+  let hintSize = 16;
   let lastAction = 'init';
   let cursorChar = null;
   let fallbackRect = {
@@ -81,6 +83,13 @@
     matchCount: 0
   };
   const indexer = new root.Indexer();
+  const help = root.Help?.create(host.shadowRoot, {
+    onClose: () => closeHelp(),
+    onOptions: () => {
+      closeHelp();
+      requestOptionsPage();
+    }
+  });
 
   function editableElement(element) {
     if (!(element instanceof Element)) return false;
@@ -132,6 +141,49 @@
       } catch (_) {
         // Focus is best-effort in synthetic documents.
       }
+    }
+  }
+
+  function normalizeHintSize(value) {
+    if (typeof value !== 'number' || !Number.isFinite(value)) return 16;
+    return Math.min(24, Math.max(12, Math.round(value)));
+  }
+
+  function setHintSize(value) {
+    const next = normalizeHintSize(value);
+    if (next === hintSize) return;
+    hintSize = next;
+    renderer.setHintSize(next);
+    writeState('hint-size');
+  }
+
+  function openHelp() {
+    if (!help || helpOpen) return false;
+    if (mode !== 'normal' && mode !== 'visual' && mode !== 'visual-line') return false;
+    helpOpen = true;
+    help.open({ mode });
+    writeState('help-open');
+    return true;
+  }
+
+  function closeHelp() {
+    if (!helpOpen) return false;
+    helpOpen = false;
+    if (help) help.close();
+    forceSinkFocus();
+    writeState('help-close');
+    return true;
+  }
+
+  function requestOptionsPage() {
+    try {
+      if (typeof chrome === 'undefined' || !chrome.runtime?.sendMessage) return false;
+      chrome.runtime.sendMessage({ type: 'vimflash:options' }, () => {
+        void chrome.runtime.lastError;
+      });
+      return true;
+    } catch (_) {
+      return false;
     }
   }
 
@@ -312,6 +364,8 @@
       version: VERSION,
       enabled,
       mode,
+      helpOpen,
+      hintSize,
       pending,
       lastAction,
       index: { lines: indexer.lines.length, chars: indexer.chars.length, viewportOnly: true },
@@ -1993,6 +2047,14 @@
     }
     if (event.altKey || event.metaKey) return;
     lastKeyCode = event.code || '';
+    if (helpOpen) {
+      if (event.key === 'Escape' || event.code === 'Escape' || event.key === '?') {
+        closeHelp();
+        event.preventDefault();
+        event.stopPropagation();
+      }
+      return;
+    }
     if ((event.key === 'Escape' || event.code === 'Escape') &&
         host.shadowRoot.activeElement !== flashInput && isEditable()) {
       const active = document.activeElement;
@@ -2020,6 +2082,13 @@
     let action = keyAction(event);
     if (action === 'Escape') {
       escapeKey();
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
+    if (action === '?' && !event.ctrlKey && !pendingPrefix && !countDigits &&
+        (mode === 'normal' || mode === 'visual' || mode === 'visual-line')) {
+      openHelp();
       event.preventDefault();
       event.stopPropagation();
       return;
@@ -2264,7 +2333,7 @@
   }
 
   function onClick(event) {
-    if (!enabled || dispatchingCursorClick || activatingLink || mode !== 'normal' ||
+    if (!enabled || helpOpen || dispatchingCursorClick || activatingLink || mode !== 'normal' ||
         isEditableTarget(event.target)) return;
     indexer.rebuild();
     const withinRadius = nearestOnScreen(event.clientX, event.clientY, 120, true);
@@ -2298,6 +2367,10 @@
     if (!enabled) {
       clearParser();
       closeJumpPanel();
+      if (helpOpen) {
+        helpOpen = false;
+        if (help) help.close();
+      }
       clearFlashInput();
       setMode('normal');
       if (host.parentNode !== document.documentElement) document.documentElement.append(host);
@@ -2316,15 +2389,18 @@
 
   try {
     if (typeof chrome !== 'undefined' && chrome.storage?.sync?.get) {
-      chrome.storage.sync.get({ enabled: true }, result => {
+      chrome.storage.sync.get({ enabled: true, hintSize: 16 }, result => {
         setEnabled(result?.enabled !== false);
+        setHintSize(result?.hintSize);
       });
       chrome.storage.onChanged?.addListener((changes, area) => {
-        if (area === 'sync' && changes.enabled) setEnabled(changes.enabled.newValue !== false);
+        if (area !== 'sync') return;
+        if (changes.enabled) setEnabled(changes.enabled.newValue !== false);
+        if (changes.hintSize) setHintSize(changes.hintSize.newValue);
       });
     }
   } catch (_) {
-    // Manual injection in a plain page has no chrome API; default remains enabled.
+    // Manual injection in a plain page has no chrome API; defaults remain enabled at 16px.
   }
 
   requestAnimationFrame(render);
