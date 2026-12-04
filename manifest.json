@@ -29,6 +29,7 @@
         "src/visual.js",
         "src/flash.js",
         "src/offscreen.js",
+        "vendor/tabbable.umd.js",
         "src/links.js",
         "src/help.js",
         "src/content.js"
