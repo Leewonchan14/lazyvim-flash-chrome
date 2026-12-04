@@ -265,12 +265,14 @@
         const nextPill = data.mode === 'flash'
           ? 's: ' + (data.flashQuery || '') + '\n' + (data.matchCount || 0) +
             ((data.matchCount || 0) === 1 ? ' match' : ' matches')
-          : '';
+          : data.mode === 'links'
+            ? 'Links: ' + (data.linkCount || 0)
+            : '';
         if (nextPill !== lastPill) {
           pill.textContent = nextPill;
           lastPill = nextPill;
         }
-        pill.hidden = data.mode !== 'flash';
+        pill.hidden = data.mode !== 'flash' && data.mode !== 'links';
         updateToast(data.toastText);
         updateJumpPanel(data);
       },

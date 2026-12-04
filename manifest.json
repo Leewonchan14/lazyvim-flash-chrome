@@ -29,6 +29,7 @@
         "src/visual.js",
         "src/flash.js",
         "src/offscreen.js",
+        "src/links.js",
         "src/content.js"
       ],
       "run_at": "document_idle",
