@@ -48,6 +48,7 @@
   let desiredX = null;
   let visualAnchor = null;
   let flash = null;
+  let links = null;
   let sinkComposing = false;
   let cancelingIme = false;
   let pending = '';
@@ -61,6 +62,7 @@
   let jumpPanelPinned = false;
   let jumpPanelTimer = 0;
   let dispatchingCursorClick = false;
+  let activatingLink = false;
   let toastText = '';
   let toastTimer = 0;
   let lastState = null;
@@ -105,7 +107,7 @@
   }
 
   function focusSink() {
-    if (!enabled || isEditable() || !isDocumentUnfocused()) return;
+    if (!enabled || mode === 'links' || isEditable() || !isDocumentUnfocused()) return;
     try {
       flashInput.focus({ preventScroll: true });
     } catch (_) {
@@ -198,6 +200,24 @@
       distance: item.distance,
       absIndex: item.absIndex
     })) : null;
+    const linkHints = links ? links.items.map(item => ({
+      label: item.label,
+      text: item.text,
+      targetRect: {
+        x: item.rect.x,
+        y: item.rect.y,
+        width: item.rect.width,
+        height: item.rect.height
+      },
+      labelRect: {
+        x: item.labelRect.x,
+        y: item.labelRect.y,
+        width: item.labelRect.width,
+        height: item.labelRect.height
+      },
+      distance: item.distance,
+      absIndex: 0
+    })) : [];
     const matchRects = [];
     if (flash) {
       for (const item of flash.results.matches) {
@@ -207,9 +227,9 @@
     renderCache = {
       selectionRects: selection?.rects || [],
       matchRects,
-      hints: flash?.results.hints || [],
-      flashQuery: flash?.query || '',
-      matchCount: flash?.results.matchCount || 0
+      hints: links ? linkHints : flash?.results.hints || [],
+      flashQuery: links ? '' : flash?.query || '',
+      matchCount: links ? links.items.length : flash?.results.matchCount || 0
     };
 
     return {
@@ -234,6 +254,21 @@
         returnMode: flash.returnMode,
         composing: Boolean(flash.composing),
         hints
+      } : null,
+      links: links ? {
+        count: links.items.length,
+        newTab: links.newTab,
+        items: links.items.map(item => ({
+          label: item.label,
+          kind: item.kind,
+          rect: {
+            x: item.rect.x,
+            y: item.rect.y,
+            width: item.rect.width,
+            height: item.rect.height
+          },
+          text: item.text
+        }))
       } : null,
       visual: selection ? {
         anchorAbs: visualAnchor?.absIndex ?? -1,
@@ -274,6 +309,7 @@
       hints: renderCache.hints,
       flashQuery: renderCache.flashQuery,
       matchCount: renderCache.matchCount,
+      linkCount: links ? links.items.length : 0,
       toastText,
       jumpList: state.jumpList
     });
@@ -376,6 +412,7 @@
     if (nextMode === 'normal') {
       visualAnchor = null;
       flash = null;
+      links = null;
       desiredX = null;
     }
   }
@@ -1418,6 +1455,104 @@
     writeState(action);
   }
 
+  function linkText(element) {
+    let text = element.getAttribute('aria-label') || element.getAttribute('title') || '';
+    if (!text && element.matches('input, textarea')) {
+      text = element.value || element.placeholder || element.name || '';
+    } else if (!text && element.matches('select')) {
+      text = element.selectedOptions?.[0]?.textContent || '';
+    }
+    if (!text) {
+      const image = element.querySelector?.('img[alt]');
+      if (image) text = image.alt;
+    }
+    if (!text) text = element.textContent || '';
+    return text.replace(/\s+/g, ' ').trim().slice(0, 80);
+  }
+
+  function enterLinks(newTab) {
+    if (mode === 'links') return true;
+    const items = root.Links.collect(document.body || document.documentElement);
+    const origin = cursorRect();
+    const originX = origin.left + origin.width / 2;
+    const originY = origin.top + origin.height / 2;
+    for (const item of items) {
+      const centerX = item.rect.left + item.rect.width / 2;
+      const centerY = item.rect.top + item.rect.height / 2;
+      item.distance = Math.hypot(centerX - originX, centerY - originY);
+      item.text = linkText(item.element);
+    }
+    items.sort((a, b) => a.distance - b.distance);
+    const labels = root.Flash.LABELS + root.Flash.LABELS.toUpperCase();
+    const width = 16;
+    const height = 16;
+    for (let i = 0; i < items.length && i < labels.length; i += 1) {
+      const item = items[i];
+      const left = Math.max(0, Math.min(window.innerWidth - width,
+        item.rect.left + item.rect.width / 2 - width / 2));
+      const top = Math.max(0, Math.min(window.innerHeight - height,
+        item.rect.top + item.rect.height / 2 - height / 2));
+      item.label = labels[i];
+      item.labelRect = {
+        x: left, y: top, left, top, right: left + width, bottom: top + height, width, height
+      };
+    }
+    links = { newTab: Boolean(newTab), items: items.slice(0, labels.length) };
+    mode = 'links';
+    clearParser();
+    closeJumpPanel();
+    if (host.shadowRoot.activeElement === flashInput) flashInput.blur();
+    writeState('links-enter');
+    return true;
+  }
+
+  function exitLinks(action = 'links-exit') {
+    if (mode !== 'links' && !links) return;
+    links = null;
+    setMode('normal');
+    closeJumpPanel();
+    focusSink();
+    writeState(action);
+  }
+
+  function activateLink(item) {
+    if (!links) return;
+    const newTab = links.newTab;
+    const element = item.element;
+    const kind = item.kind;
+    links = null;
+    setMode('normal');
+    closeJumpPanel();
+    focusSink();
+    writeState('links-activate');
+    activatingLink = true;
+    try {
+      if (kind === 'link' && newTab) {
+        const href = element.href;
+        window.open(typeof href === 'string' && href ? href : item.href, '_blank', 'noopener');
+      } else if (kind === 'input') {
+        element.focus();
+      } else {
+        element.click();
+      }
+    } finally {
+      activatingLink = false;
+    }
+  }
+
+  function handleLinksKeydown(event) {
+    const key = typeof event.key === 'string' ? event.key : '';
+    if (key === 'Escape' || event.code === 'Escape') {
+      exitLinks('links-exit');
+    } else if (!event.ctrlKey && !event.altKey && !event.metaKey &&
+        Array.from(key).length === 1) {
+      const item = links?.items.find(candidate => candidate.label === key);
+      if (item) activateLink(item);
+    }
+    event.preventDefault();
+    event.stopPropagation();
+  }
+
   function nearestFlashMatch() {
     if (!flash?.results.matches.length) return null;
     return flash.results.matches.slice().sort((a, b) => a.distance - b.distance ||
@@ -1674,6 +1809,8 @@
         toggleJumpPanel();
         return true;
       }
+      if (key === 'f') return enterLinks(false);
+      if (key === 'F') return enterLinks(true);
       if (key === 'i' || key === 'I') return focusInput(key === 'I');
       return false;
     }
@@ -1730,7 +1867,9 @@
     const hadPending = Boolean(pending);
     clearParser();
     closeJumpPanel();
-    if (mode === 'flash') {
+    if (mode === 'links') {
+      exitLinks('links-exit');
+    } else if (mode === 'flash') {
       exitFlash('flash-exit');
     } else if (mode !== 'normal') {
       setMode('normal');
@@ -1761,7 +1900,12 @@
   }
 
   function onKeydown(event) {
-    if (!enabled || event.defaultPrevented || event.altKey || event.metaKey) return;
+    if (!enabled || event.defaultPrevented) return;
+    if (mode === 'links') {
+      handleLinksKeydown(event);
+      return;
+    }
+    if (event.altKey || event.metaKey) return;
     lastKeyCode = event.code || '';
     if ((event.key === 'Escape' || event.code === 'Escape') &&
         host.shadowRoot.activeElement !== flashInput && isEditable()) {
@@ -2034,7 +2178,8 @@
   }
 
   function onClick(event) {
-    if (!enabled || dispatchingCursorClick || mode !== 'normal' || isEditableTarget(event.target)) return;
+    if (!enabled || dispatchingCursorClick || activatingLink || mode !== 'normal' ||
+        isEditableTarget(event.target)) return;
     indexer.rebuild();
     const withinRadius = nearestOnScreen(event.clientX, event.clientY, 120, true);
     cursorChar = withinRadius || nearestOnScreen(event.clientX, event.clientY, Infinity, true);
