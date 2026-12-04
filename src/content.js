@@ -2,7 +2,7 @@
   'use strict';
 
   const HOST_ID = 'lazyvim-flash-host';
-  const VERSION = '1.0.4';
+  const VERSION = '1.1.0';
   const MAX_COUNT = 999;
   const MAX_QUERY = 40;
   const MAX_JUMPS = 50;
@@ -2078,6 +2078,15 @@
       return;
     }
     if (isEditable()) return;
+
+    if (!event.ctrlKey && !event.altKey && !event.metaKey && !pendingPrefix && !countDigits &&
+        (event.key === '?' || (event.code === 'Slash' && event.shiftKey)) &&
+        (mode === 'normal' || mode === 'visual' || mode === 'visual-line')) {
+      openHelp();
+      event.preventDefault();
+      event.stopPropagation();
+      return;
+    }
 
     let action = keyAction(event);
     if (action === 'Escape') {

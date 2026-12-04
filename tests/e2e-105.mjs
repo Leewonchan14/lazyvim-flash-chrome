@@ -1,0 +1,217 @@
+// E2E for v1.1 features: offscreen fallback, link hints, help overlay, options.
+// Run: xvfb-run -a -s "-screen 0 1400x900x24" node e2e-105.mjs
+import { chromium } from 'playwright-core';
+import http from 'node:http';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const EXT = ROOT;
+const FIXTURE = path.join(ROOT, 'tests', 'fixture.html');
+const CHROME = process.env.CHROME_PATH || '/home/ubuntu/.hermes/tools/chromium-1208/chrome-linux/chrome';
+const PORT = Number(process.env.PORT || 8937);
+const BASE = `http://127.0.0.1:${PORT}`;
+const TARGET = '/target';
+const tallBody = Array.from({ length: 180 }, (_, i) =>
+  `<p>filler line ${i} — alpha beta gamma delta epsilon</p>`).join('');
+const TALL = `<!doctype html><meta charset="utf-8"><title>tall</title>
+<style>body{font:16px/1.5 monospace;margin:24px;max-width:760px}p{margin:6px 0}</style>
+<body>${tallBody}<p id="needle">below the fold zebraunicorn appears here</p></body>`;
+const LINKS = `<!doctype html><meta charset="utf-8"><title>links</title>
+<style>body{font:16px/1.6 monospace;margin:40px}button,input{font:inherit;margin:8px}</style>
+<body><h1>links</h1><a id="target-link" href="${TARGET}">target link</a>
+<button id="button">plain button</button><input id="name" placeholder="Name field">
+<button disabled>disabled button</button><a href="/hidden" style="display:none">hidden link</a></body>`;
+
+const results = [];
+let failed = 0;
+async function step(name, fn) {
+  try { await fn(); results.push({ name, ok: true }); console.log(`PASS  ${name}`); }
+  catch (e) { failed++; results.push({ name, ok: false, err: e.message }); console.log(`FAIL  ${name}\n      ${e.message}`); }
+}
+function assert(cond, msg) { if (!cond) throw new Error(msg); }
+
+const server = http.createServer((req, res) => {
+  if (req.url === '/tall') { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); res.end(TALL); return; }
+  if (req.url === '/links') { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); res.end(LINKS); return; }
+  if (req.url === TARGET) { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); res.end('<!doctype html><title>target</title><h1>target</h1>'); return; }
+  if (req.url.startsWith('/fixture')) { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); res.end(fs.readFileSync(FIXTURE)); return; }
+  res.writeHead(404); res.end('nope');
+});
+await new Promise((r) => server.listen(PORT, '127.0.0.1', r));
+
+const profile = fs.mkdtempSync(path.join(os.tmpdir(), 'vimflash-105-'));
+const context = await chromium.launchPersistentContext(profile, {
+  headless: false,
+  executablePath: CHROME,
+  viewport: { width: 1280, height: 720 },
+  args: [
+    `--disable-extensions-except=${EXT}`,
+    `--load-extension=${EXT}`,
+    '--no-sandbox', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
+    '--disable-search-engine-choice-screen'
+  ]
+});
+await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: BASE });
+const page = context.pages()[0] || await context.newPage();
+const errors = [];
+page.on('pageerror', (e) => errors.push(String(e)));
+page.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) errors.push(m.text()); });
+
+const host = () => page.locator('#lazyvim-flash-host');
+async function state() {
+  return page.evaluate(() => {
+    const el = document.getElementById('lazyvim-flash-host');
+    if (!el) return null;
+    try { return JSON.parse(el.dataset.vimflashState); } catch { return null; }
+  });
+}
+async function waitState(pred, timeout = 8000, label = 'state') {
+  const t0 = Date.now();
+  let s = await state();
+  while (!s || !pred(s)) {
+    if (Date.now() - t0 > timeout) throw new Error(`timeout ${label}: ${JSON.stringify(s)?.slice(0, 700)}`);
+    await page.waitForTimeout(50);
+    s = await state();
+  }
+  return s;
+}
+async function boot(url = '/fixture.html') {
+  await page.goto(BASE + url, { waitUntil: 'load' });
+  return waitState((s) => s.mode === 'normal' && s.cursor && s.cursor.rect.width > 0, 8000, 'boot');
+}
+async function key(k, opts = {}) { await page.keyboard.press(k, opts); await page.waitForTimeout(50); }
+function extensionId(dir) {
+  const digest = crypto.createHash('sha256').update(dir).digest().subarray(0, 16);
+  let id = '';
+  for (const b of digest) id += String.fromCharCode(97 + (b >> 4)) + String.fromCharCode(97 + (b & 15));
+  return id;
+}
+
+try {
+  await step('T105-1 offscreen query scrolls to the nearest match', async () => {
+    await boot('/tall');
+    await key('s');
+    await page.keyboard.type('zebraunicorn', { delay: 45 });
+    const s = await waitState((s) => s.flash?.query === 'zebraunicorn' && s.flash.offscreenScrolled === true,
+      5000, 'offscreen fallback');
+    const scrollY = await page.evaluate(() => window.scrollY);
+    assert(scrollY > 500, `page did not scroll: ${scrollY}`);
+    assert(s.flash.matchCount >= 1, `matchCount ${s.flash.matchCount}`);
+    assert(s.flash.hints.length >= 1, `hints ${s.flash.hints.length}`);
+    assert(s.mode === 'flash', `mode ${s.mode}`);
+    await key('Escape');
+  });
+
+  await step('T105-2 g f link hints click a link; Esc cancels', async () => {
+    await boot('/links');
+    await key('g'); await key('f');
+    let s = await waitState((s) => s.mode === 'links', 3000, 'links mode');
+    assert(s.links.count >= 3, `link count ${s.links.count}`);
+    const link = s.links.items.find((item) => item.kind === 'link');
+    assert(link, `no link item: ${JSON.stringify(s.links.items)}`);
+    assert(s.links.items.every((item) => item.label), 'missing labels');
+    await key(link.label);
+    await page.waitForURL('**' + TARGET, { timeout: 5000 });
+    assert(page.url().endsWith(TARGET), `url ${page.url()}`);
+
+    await boot('/links');
+    await key('g'); await key('f');
+    await waitState((s) => s.mode === 'links', 3000, 'links again');
+    await key('Escape');
+    s = await waitState((s) => s.mode === 'normal' && !s.links, 2000, 'links cancel');
+    await key('f'); await key('i');
+    s = await waitState((s) => s.lastAction === 'char-find', 2000, 'char find preserved');
+  });
+
+  await step('T105-3 g F opens a link hint in a new tab', async () => {
+    await boot('/links');
+    await key('g'); await key('F');
+    const s = await waitState((s) => s.mode === 'links' && s.links.newTab === true, 3000, 'new-tab links');
+    const link = s.links.items.find((item) => item.kind === 'link');
+    assert(link, 'no link item');
+    const [popup] = await Promise.all([
+      context.waitForEvent('page', { timeout: 5000 }),
+      key(link.label)
+    ]);
+    await popup.waitForURL('**' + TARGET, { timeout: 5000 });
+    assert(popup.url().endsWith(TARGET), `new tab url ${popup.url()}`);
+    await popup.close();
+    await page.bringToFront();
+  });
+
+  await step('T105-4 ? opens help, Esc closes, visual survives', async () => {
+    await boot();
+    await page.keyboard.press('Shift+/');
+    let s = await waitState((s) => s.helpOpen === true, 3000, 'help open');
+    const info = await page.evaluate(() => {
+      const root = document.getElementById('lazyvim-flash-host')?.shadowRoot;
+      const el = root?.querySelector('#lazyvim-help');
+      return {
+        exists: Boolean(el), hidden: el?.hidden, text: el?.textContent || '',
+        dialog: el?.getAttribute('role'), modal: el?.getAttribute('aria-modal')
+      };
+    });
+    assert(info.exists && !info.hidden, `help overlay not visible: ${JSON.stringify(info)}`);
+    assert(info.dialog === 'dialog' && info.modal === 'true', 'help is not an accessible dialog');
+    assert(info.text.includes('g f') && info.text.includes('Options'), 'help content missing link hints/options');
+    await key('Escape');
+    s = await waitState((s) => s.helpOpen === false, 2000, 'help close');
+
+    await key('v');
+    await page.keyboard.press('Shift+/');
+    s = await waitState((s) => s.helpOpen === true, 3000, 'visual help');
+    assert(s.mode === 'visual', `visual mode lost: ${s.mode}`);
+    await key('Escape');
+    s = await waitState((s) => s.helpOpen === false && s.mode === 'visual', 2000, 'visual close');
+  });
+
+  await step('T105-5 options page changes hint size live', async () => {
+    const id = extensionId(EXT);
+    const options = await context.newPage();
+    await options.goto(`chrome-extension://${id}/options/options.html`, { waitUntil: 'load' });
+    await options.waitForSelector('#hint-size', { timeout: 5000 });
+    const version = await options.evaluate(() => chrome.runtime.getManifest().version);
+    assert(version, 'options page has no version');
+    await options.fill('#hint-size', '20');
+    await options.dispatchEvent('#hint-size', 'change');
+    await options.waitForFunction(() => document.getElementById('status')?.textContent === 'Saved',
+      null, { timeout: 3000 });
+    await options.close();
+
+    await boot('/fixture');
+    await key('s');
+    await page.keyboard.type('a', { delay: 50 });
+    await waitState((s) => s.flash?.query === 'a' && s.flash.hints.length > 0, 3000, 'hints for size');
+    const metrics = await page.evaluate(() => {
+      const root = document.getElementById('lazyvim-flash-host')?.shadowRoot;
+      const hint = root?.querySelector('.hint:not([hidden])');
+      const style = hint ? getComputedStyle(hint) : null;
+      return hint ? { width: style.width, height: style.height, font: style.fontSize } : null;
+    });
+    assert(metrics && metrics.width === '20px' && metrics.height === '20px', `bad hint metrics ${JSON.stringify(metrics)}`);
+    await key('Escape');
+
+    const options2 = await context.newPage();
+    await options2.goto(`chrome-extension://${id}/options/options.html`, { waitUntil: 'load' });
+    await options2.fill('#hint-size', '16');
+    await options2.dispatchEvent('#hint-size', 'change');
+    await options2.waitForFunction(() => document.getElementById('status')?.textContent === 'Saved',
+      null, { timeout: 3000 });
+    await options2.close();
+  });
+
+  await step('no page errors', async () => {
+    assert(errors.length === 0, errors.slice(0, 5).join(' | '));
+  });
+} finally {
+  console.log('\n---- summary ----');
+  for (const r of results) console.log(`${r.ok ? 'PASS' : 'FAIL'}  ${r.name}${r.err ? '\n      ' + r.err : ''}`);
+  console.log(`${results.filter((r) => r.ok).length}/${results.length} passed`);
+  await context.close();
+  server.close();
+  process.exit(failed ? 1 : 0);
+}

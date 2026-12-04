@@ -7,7 +7,7 @@
     visual: 'Visual',
     'visual-line': 'Visual line',
     flash: 'Flash',
-    link: 'Link hints'
+    links: 'Link hints',
   };
   const STYLE = `
     #${OVERLAY_ID} {

@@ -2,6 +2,6 @@
   "name": "browser-flash-vim-e2e",
   "private": true,
   "type": "module",
-  "scripts": { "test": "xvfb-run -a -s '-screen 0 1400x900x24' node e2e.mjs", "test:matrix": "xvfb-run -a -s '-screen 0 1400x900x24' node e2e-matrix.mjs" },
+  "scripts": { "test": "xvfb-run -a -s '-screen 0 1400x900x24' node e2e.mjs", "test:matrix": "xvfb-run -a -s '-screen 0 1400x900x24' node e2e-matrix.mjs", "test:features": "xvfb-run -a -s '-screen 0 1400x900x24' node e2e-105.mjs" },
   "dependencies": { "playwright-core": "^1.56.0" }
 }
