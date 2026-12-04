@@ -194,7 +194,9 @@
         y: item.labelRect.y,
         width: item.labelRect.width,
         height: item.labelRect.height
-      }
+      },
+      distance: item.distance,
+      absIndex: item.absIndex
     })) : null;
     const matchRects = [];
     if (flash) {
@@ -1172,6 +1174,7 @@
 
   function showToast(message) {
     toastText = message;
+    renderer.setToast(message);
     clearTimeout(toastTimer);
     toastTimer = window.setTimeout(() => {
       toastText = '';
@@ -2060,6 +2063,7 @@
     const next = value !== false;
     if (enabled === next) return;
     enabled = next;
+    showToast('LazyVim mode ' + (enabled ? 'ON' : 'OFF'));
     if (!enabled) {
       clearParser();
       closeJumpPanel();

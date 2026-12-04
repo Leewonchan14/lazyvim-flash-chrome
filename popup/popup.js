@@ -3,7 +3,11 @@
 
   const checkbox = document.getElementById('enabled');
   const status = document.getElementById('status');
+  const hint = document.getElementById('hint');
   let available = false;
+
+  const isMac = /Mac|iPhone|iPad/.test(navigator.userAgentData?.platform || navigator.platform || '');
+  if (hint) hint.textContent = isMac ? 'Toggle: ⌥⇧L' : 'Toggle: Alt+Shift+L';
 
   function setStatus(enabled, message) {
     checkbox.checked = enabled;
@@ -21,6 +25,12 @@
   }
 
   const sync = storage();
+  if (chrome.storage?.onChanged) {
+    chrome.storage.onChanged.addListener((changes, area) => {
+      if (area !== 'sync' || !changes.enabled) return;
+      setStatus(changes.enabled.newValue !== false);
+    });
+  }
   if (!sync) {
     setStatus(true, 'Extension storage unavailable');
   } else {

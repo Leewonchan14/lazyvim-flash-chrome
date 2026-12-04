@@ -1,7 +1,8 @@
 (function (root) {
   'use strict';
 
-  const LABELS = 'asdfghjklqwertyuiopzxcvbnm';
+  const LABELS = 'abcdefghijklmnopqrstuvwxyz';
+  const UPPERCASE_LABELS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
   const WORD_CHARACTER = /[\p{L}\p{N}_]/u;
 
   function asRect(rect) {
@@ -155,13 +156,17 @@
     }
 
     let allowedLabels = '';
-    for (const label of LABELS) {
-      if (!continuations.has(label)) allowedLabels += label;
+    const candidates = LABELS + UPPERCASE_LABELS;
+    for (const label of candidates) {
+      const excluded = caseSensitive
+        ? continuations.has(label)
+        : continuations.has(foldLatin(label));
+      if (!excluded) allowedLabels += label;
     }
-    if (!allowedLabels) allowedLabels = LABELS;
+    if (!allowedLabels) allowedLabels = candidates;
 
-    const nearest = hintCandidates.slice().sort((a, b) => a.anchorDistance - b.anchorDistance ||
-      a.anchorChar.absIndex - b.anchorChar.absIndex).slice(0, allowedLabels.length);
+    const nearest = hintCandidates.slice().sort((a, b) => a.distance - b.distance ||
+      a.char.absIndex - b.char.absIndex).slice(0, allowedLabels.length);
     const hints = nearest.map((item, position) => {
       const width = 16;
       const height = 16;
@@ -174,6 +179,8 @@
         text: item.text,
         targetRect: item.targetRect,
         labelRect: { x: left, y: top, left, top, right: left + width, bottom: top + height, width, height },
+        distance: item.distance,
+        absIndex: item.char.absIndex,
         match: { ...item, char: item.anchorChar }
       };
     });
