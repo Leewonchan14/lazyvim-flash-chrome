@@ -28,7 +28,7 @@ const PH = 'foo-bar-baz qux zap';
 const PS = 'Alpha one. Beta two! Gamma three? Delta four.';
 const PB = '(alpha beta) [gamma delta] {epsilon zeta}';
 const PKO = '플래시 한글 검색 테스트입니다. 플래시 점프.';
-const LABELS = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
+const LABELS = 'asdfghjklqwertyuiopzxcvbnmASDFGHJKLQWERTYUIOPZXCVBNM';
 
 // ---------------------------------------------------------------- case registry
 const CASES = [];
@@ -60,7 +60,7 @@ function ok(cond, expected, actual, detail = '') {
 // continuation characters. It mirrors the extension's *contract* (viewport)
 // without calling extension code.
 const ORACLE_SRC = `(() => {
-  const LABELS = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  const LABELS = 'asdfghjklqwertyuiopzxcvbnmASDFGHJKLQWERTYUIOPZXCVBNM';
   const WORD = /[\\p{L}\\p{N}_]/u;
   const SKIP = new Set(['SCRIPT','STYLE','NOSCRIPT','TEXTAREA','INPUT','SELECT','OPTION','TEMPLATE']);
   const fold = c => /\\p{Script=Latin}/u.test(c) ? c.toLowerCase() : c;
@@ -1401,7 +1401,7 @@ async function assertFlashShape(s, q, info, { exactHints = true, label = '' } = 
   const labels = s.flash.hints.map((h) => h.label);
   eq(new Set(labels).size, labels.length, `${label} hint labels unique`);
   for (const h of s.flash.hints) {
-    ok(LABELS.includes(h.label), `${label} label from alphabet`, h.label);
+    ok(LABELS.includes(h.label), `${label} label from flash whitelist`, h.label);
     ok(h.text === q || h.text.toLowerCase() === q.toLowerCase(), `${label} hint text matches query`,
       JSON.stringify(h.text));
     ok(h.targetRect.x >= -70 && h.targetRect.x <= 1350 && h.targetRect.y >= -60 && h.targetRect.y <= 780,
@@ -1807,10 +1807,10 @@ C('flash', 'FL-NORMAL-returnmode', 'normal flash records returnMode normal', 'bo
   eq(s.flash.returnMode, 'normal', 'returnMode');
   return { actual: `returnMode=${s.flash.returnMode}` };
 });
-C('flash', 'FL-HINT-labels-distinct-26', 'a broad query caps hints at the 26 label alphabet', 'boot; s; e', async () => {
+C('flash', 'FL-HINT-labels-distinct-26', 'a broad query caps hints at the 52-label flash whitelist', 'boot; s; e', async () => {
   await boot(); await enterFlash(); await insertText('e');
   const s = await state();
-  ok(s.flash.hints.length <= 26, 'at most 26 hints', s.flash.hints.length);
+  ok(s.flash.hints.length <= 52, 'at most 52 hints', s.flash.hints.length);
   const labels = s.flash.hints.map((h) => h.label);
   eq(new Set(labels).size, labels.length, 'unique labels');
   return { actual: `hints=${s.flash.hints.length}` };

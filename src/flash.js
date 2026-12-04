@@ -1,8 +1,8 @@
 (function (root) {
   'use strict';
 
-  const LABELS = 'abcdefghijklmnopqrstuvwxyz';
-  const UPPERCASE_LABELS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  const LABELS = 'asdfghjklqwertyuiopzxcvbnm';
+  const UPPERCASE_LABELS = LABELS.toUpperCase();
   const WORD_CHARACTER = /[\p{L}\p{N}_]/u;
 
   function asRect(rect) {

@@ -344,8 +344,8 @@ try {
     assert(s.cursor.text.includes('final'), `cursor line ${JSON.stringify(s.cursor.text)} lacks final`);
   });
 
-  await step('T38 flash labels: alphabet whitelist ordered by match distance', async () => {
-    const ALPHABET = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  await step('T38 flash labels: hand-friendly whitelist ordered by match distance', async () => {
+    const FLASH_LABELS = 'asdfghjklqwertyuiopzxcvbnmASDFGHJKLQWERTYUIOPZXCVBNM';
     await boot();
     const queryHints = async (q) => {
       if ((await state()).mode === 'flash') {
@@ -361,8 +361,8 @@ try {
     const assertLabelOrder = (hints, q) => {
       assert(hints.length > 0, `${q}: no hints`);
       for (let i = 1; i < hints.length; i += 1) {
-        const previous = ALPHABET.indexOf(hints[i - 1].label);
-        const current = ALPHABET.indexOf(hints[i].label);
+        const previous = FLASH_LABELS.indexOf(hints[i - 1].label);
+        const current = FLASH_LABELS.indexOf(hints[i].label);
         assert(previous >= 0 && current >= 0 && current > previous,
           `${q}: labels ${hints.map((h) => h.label).join('')} not in whitelist order`);
       }
