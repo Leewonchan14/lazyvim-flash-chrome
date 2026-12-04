@@ -28,7 +28,7 @@ const PH = 'foo-bar-baz qux zap';
 const PS = 'Alpha one. Beta two! Gamma three? Delta four.';
 const PB = '(alpha beta) [gamma delta] {epsilon zeta}';
 const PKO = '플래시 한글 검색 테스트입니다. 플래시 점프.';
-const LABELS = 'asdfghjklqwertyuiopzxcvbnm';
+const LABELS = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
 
 // ---------------------------------------------------------------- case registry
 const CASES = [];
@@ -60,16 +60,16 @@ function ok(cond, expected, actual, detail = '') {
 // continuation characters. It mirrors the extension's *contract* (viewport)
 // without calling extension code.
 const ORACLE_SRC = `(() => {
-  const LABELS = 'asdfghjklqwertyuiopzxcvbnm';
+  const LABELS = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
   const WORD = /[\\p{L}\\p{N}_]/u;
   const SKIP = new Set(['SCRIPT','STYLE','NOSCRIPT','TEXTAREA','INPUT','SELECT','OPTION','TEMPLATE']);
   const fold = c => /\\p{Script=Latin}/u.test(c) ? c.toLowerCase() : c;
   window.__vfOracle = (query, rootSel) => {
     const rootEl = rootSel ? document.querySelector(rootSel) : document.body;
-    if (!query || !rootEl) return { count: 0, hints: 0, cont: '' };
+    if (!query || !rootEl) return { count: 0, hints: 0, cont: '', cs: false };
     const cs = Array.from(query).some(c => c !== fold(c));
     const needle = cs ? query : Array.from(query).map(fold).join('');
-    if (!needle) return { count: 0, hints: 0, cont: '' };
+    if (!needle) return { count: 0, hints: 0, cont: '', cs };
     const mx = innerWidth * 0.05, my = innerHeight * 0.05;
     const bounds = { left: -mx, top: -my, right: innerWidth + mx, bottom: innerHeight + my };
     const inter = r => r.right >= bounds.left && r.left <= bounds.right &&
@@ -139,8 +139,9 @@ const ORACLE_SRC = `(() => {
         } catch {}
       }
     }
-    const allowed = Array.from(LABELS).filter(l => !cont.has(l)).length || 26;
-    return { count, hints: Math.min(anchors.size, allowed), cont: Array.from(cont).join('') };
+    const allowed = Array.from(LABELS).filter(l => !cont.has(cs ? l : l.toLowerCase())).length ||
+      Array.from(LABELS).length;
+    return { count, hints: Math.min(anchors.size, allowed), cont: Array.from(cont).join(''), cs };
   };
 })()`;
 
@@ -1408,9 +1409,10 @@ async function assertFlashShape(s, q, info, { exactHints = true, label = '' } = 
     eq(h.labelRect.width, 16, `${label} label width`);
     eq(h.labelRect.height, 16, `${label} label height`);
   }
-  const cont = new Set(Array.from(info.cont.toLowerCase()));
+  const cont = new Set(Array.from(info.cs ? info.cont : info.cont.toLowerCase()));
   for (const h of s.flash.hints) {
-    ok(!cont.has(h.label), `${label} label not a query continuation`, `label=${h.label} cont=${info.cont}`);
+    const candidate = info.cs ? h.label : h.label.toLowerCase();
+    ok(!cont.has(candidate), `${label} label not a query continuation`, `label=${h.label} cont=${info.cont}`);
   }
   const badges = await visibleHintCount();
   eq(badges, s.flash.hints.length, `${label} visible hint badges`);

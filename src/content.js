@@ -194,7 +194,9 @@
         y: item.labelRect.y,
         width: item.labelRect.width,
         height: item.labelRect.height
-      }
+      },
+      distance: item.distance,
+      absIndex: item.absIndex
     })) : null;
     const matchRects = [];
     if (flash) {

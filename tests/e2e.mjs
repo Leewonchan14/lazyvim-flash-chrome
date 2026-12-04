@@ -344,6 +344,54 @@ try {
     assert(s.cursor.text.includes('final'), `cursor line ${JSON.stringify(s.cursor.text)} lacks final`);
   });
 
+  await step('T38 flash labels: alphabet whitelist ordered by match distance', async () => {
+    const ALPHABET = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
+    await boot();
+    const queryHints = async (q) => {
+      if ((await state()).mode === 'flash') {
+        await key('Escape');
+        await waitState((s) => s.mode === 'normal' && !s.flash, 2000, 'leave flash');
+      }
+      await key('s');
+      await waitState((s) => s.mode === 'flash', 2000, 'flash for ' + q);
+      await page.keyboard.type(q, { delay: 40 });
+      const s = await waitState((s) => s.flash && s.flash.query === q, 3000, `flash query ${q}`);
+      return s.flash.hints;
+    };
+    const assertLabelOrder = (hints, q) => {
+      assert(hints.length > 0, `${q}: no hints`);
+      for (let i = 1; i < hints.length; i += 1) {
+        const previous = ALPHABET.indexOf(hints[i - 1].label);
+        const current = ALPHABET.indexOf(hints[i].label);
+        assert(previous >= 0 && current >= 0 && current > previous,
+          `${q}: labels ${hints.map((h) => h.label).join('')} not in whitelist order`);
+      }
+    };
+
+    // 'ur' labels start with 'a' (allowed), and the closest match of 'ure'
+    // sits after the far word-start anchor, so anchorDistance order != distance order.
+    let hints = await queryHints('ur');
+    assert(hints.length >= 2, `ur: hints ${hints.length} < 2`);
+    assert(hints[0].label === 'a', `ur: first label ${hints[0].label} (expected a)`);
+    assertLabelOrder(hints, 'ur');
+    for (let i = 1; i < hints.length; i += 1) {
+      const previous = hints[i - 1];
+      const current = hints[i];
+      assert(previous.distance < current.distance ||
+        (previous.distance === current.distance && previous.absIndex < current.absIndex),
+        `ur: hints not ordered by match.distance: ${hints.map((h) => h.distance).join(',')}`);
+    }
+
+    // Broad query 't' uses more than the 26 lowercase labels, so uppercase labels appear.
+    hints = await queryHints('t');
+    assertLabelOrder(hints, 't');
+    assert(hints.length > 26, `t: hints ${hints.length} (expected > 26)`);
+    assert(hints.some((h) => /[A-Z]/.test(h.label)),
+      `t: no uppercase label in ${hints.map((h) => h.label).join('')}`);
+    await key('Escape');
+    await waitState((s) => s.mode === 'normal' && !s.flash, 2000, 'leave flash');
+  });
+
   await step('T8b Escape cancels flash, backspace edits query', async () => {
     await key('s');
     await waitState((s) => s.mode === 'flash', 2000, 'flash');
