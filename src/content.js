@@ -1513,6 +1513,7 @@
   });
   flashInput.addEventListener('keydown', event => {
     if (isImeToggleKey(event)) return;
+    if (event.metaKey || event.ctrlKey || event.altKey) return;
     event.stopPropagation();
   });
   window.addEventListener('keyup', event => {
@@ -1758,6 +1759,12 @@
       event.preventDefault();
       event.stopPropagation();
       return;
+    }
+    if (event.ctrlKey) {
+      // Only the intentional Ctrl+d/u/f/b/e/y/o/i bindings are consumed; every
+      // other Ctrl chord belongs to the page/browser, even mid-prefix or count.
+      const controlAction = String(action == null ? '' : action).toLowerCase();
+      if (!['d', 'u', 'f', 'b', 'e', 'y', 'o', 'i'].includes(controlAction)) return;
     }
     if (action === 'Enter' && !event.ctrlKey &&
         (mode === 'normal' || mode === 'visual' || mode === 'visual-line')) {
