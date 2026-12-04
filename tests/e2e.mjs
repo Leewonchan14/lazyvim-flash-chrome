@@ -1152,6 +1152,60 @@ try {
     assert(consoleErrors.length === 0, `console errors: ${consoleErrors.slice(0, 5).join(' | ')}`);
   });
 
+  // ---------------------------------------------------------------- T37 global mode toggle
+  await step('T37 global command/message toggle updates content, toast, and popup', async () => {
+    await boot();
+    const popup = await context.newPage();
+    await popup.goto(`chrome-extension://${extensionId(EXT)}/popup/popup.html`);
+    await popup.waitForSelector('#enabled', { timeout: 5000 });
+    assert((await popup.textContent('#hint'))?.includes('Alt+Shift+L'), 'popup shortcut hint missing');
+
+    let shortcut = '';
+    const hasGetAll = await popup.evaluate(() => typeof chrome.commands?.getAll === 'function');
+    if (hasGetAll) {
+      const commands = await popup.evaluate(() => new Promise((resolve) => chrome.commands.getAll(resolve)));
+      const command = commands.find((item) => item.name === 'toggle-enabled');
+      assert(command, `toggle-enabled command missing: ${JSON.stringify(commands)}`);
+      shortcut = command.shortcut || '';
+    }
+    if (!shortcut) {
+      const manifest = await popup.evaluate(() => chrome.runtime.getManifest());
+      const command = manifest.commands?.['toggle-enabled'];
+      assert(command, 'toggle-enabled missing from manifest');
+      shortcut = command.suggested_key?.default || '';
+    }
+    assert(/alt\s*\+\s*shift\s*\+\s*l/i.test(shortcut), `toggle shortcut is ${JSON.stringify(shortcut)}`);
+
+    const readToggle = () => page.waitForFunction(() => {
+      const el = document.getElementById('lazyvim-flash-host');
+      if (!el?.dataset.vimflashState) return null;
+      const toast = el.shadowRoot?.querySelector('.toast')?.textContent || '';
+      if (!/^LazyVim mode (ON|OFF)$/.test(toast)) return null;
+      const current = JSON.parse(el.dataset.vimflashState);
+      return { enabled: current.enabled, flag: el.dataset.vimflashEnabled, toast };
+    }, null, { timeout: 4000 }).then((handle) => handle.jsonValue());
+
+    const offResponse = await popup.evaluate(() => chrome.runtime.sendMessage({ type: 'vimflash:toggle' }));
+    assert(offResponse?.ok === true && offResponse.enabled === false,
+      `toggle-off response ${JSON.stringify(offResponse)}`);
+    const off = await readToggle();
+    assert(off.enabled === false, `content still enabled after toggle: ${off.enabled}`);
+    assert(off.flag === 'false', `vimflashEnabled after toggle: ${off.flag}`);
+    assert(off.toast === 'LazyVim mode OFF', `toast after toggle: ${JSON.stringify(off.toast)}`);
+    await popup.waitForFunction(() => document.getElementById('enabled').checked === false, null, { timeout: 3000 });
+
+    const onResponse = await popup.evaluate(() => chrome.runtime.sendMessage({ type: 'vimflash:toggle' }));
+    assert(onResponse?.ok === true && onResponse.enabled === true,
+      `toggle-on response ${JSON.stringify(onResponse)}`);
+    const on = await readToggle();
+    assert(on.enabled === true, `content still disabled after second toggle: ${on.enabled}`);
+    assert(on.flag === 'true', `vimflashEnabled after second toggle: ${on.flag}`);
+    assert(on.toast === 'LazyVim mode ON', `toast after second toggle: ${JSON.stringify(on.toast)}`);
+    await popup.waitForFunction(() => document.getElementById('enabled').checked === true, null, { timeout: 3000 });
+    await popup.close();
+    await page.bringToFront();
+  });
+
   await page.screenshot({ path: path.join(ART, '01-normal.png') });
 } finally {
   console.log('\n---- summary ----');

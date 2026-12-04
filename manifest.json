@@ -33,5 +33,12 @@
       "run_at": "document_idle",
       "all_frames": false
     }
-  ]
+  ],
+  "background": {"service_worker": "src/background.js"},
+  "commands": {
+    "toggle-enabled": {
+      "suggested_key": {"default": "Alt+Shift+L", "mac": "Alt+Shift+L"},
+      "description": "Toggle LazyVim mode"
+    }
+  }
 }
