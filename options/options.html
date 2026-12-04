@@ -7,89 +7,10 @@
   <link rel="stylesheet" href="options.css">
 </head>
 <body>
-  <main class="page">
-    <header class="page-header">
-      <div class="brand">
-        <img class="logo" src="../icons/icon48.png" alt="">
-        <div>
-          <h1>LazyVim Flash</h1>
-          <p class="subtitle">Options</p>
-        </div>
-      </div>
-      <p id="status" class="status" role="status" aria-live="polite" aria-atomic="true">Loading settings…</p>
-    </header>
-
-    <section class="panel" aria-labelledby="general-title">
-      <h2 id="general-title">General</h2>
-      <div class="row">
-        <div class="row-copy">
-          <label for="enabled">Enable LazyVim Flash</label>
-          <p id="enabled-help" class="help">Vim-style navigation and hints on every page.</p>
-        </div>
-        <label class="switch" aria-label="Enable LazyVim Flash">
-          <input id="enabled" type="checkbox" aria-describedby="enabled-help">
-          <span class="track" aria-hidden="true"></span>
-        </label>
-      </div>
-      <div class="row">
-        <div class="row-copy">
-          <label for="hint-size">Hint badge size</label>
-          <p id="hint-size-help" class="help">12–24px, applied to flash and link hint badges. Default 16px.</p>
-        </div>
-        <div class="size-control">
-          <input id="hint-size" type="number" min="12" max="24" step="1" inputmode="numeric"
-                 aria-describedby="hint-size-help">
-          <span aria-hidden="true">px</span>
-        </div>
-      </div>
-    </section>
-
-    <section class="panel" aria-labelledby="shortcut-title">
-      <h2 id="shortcut-title">Toggle shortcut</h2>
-      <p class="shortcut"><kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>L</kbd></p>
-      <p class="help">Customizable at <code>chrome://extensions/shortcuts</code>.</p>
-    </section>
-
-    <section class="panel" aria-labelledby="keymap-title">
-      <h2 id="keymap-title">Keymap</h2>
-      <div class="table-wrap">
-        <table aria-labelledby="keymap-title">
-          <thead>
-            <tr><th scope="col">Keys</th><th scope="col">Action</th></tr>
-          </thead>
-          <tbody>
-            <tr><th scope="row"><kbd>h</kbd> <kbd>j</kbd> <kbd>k</kbd> <kbd>l</kbd></th><td>Character / visual-line motion</td></tr>
-            <tr><th scope="row"><kbd>w</kbd> <kbd>b</kbd> <kbd>e</kbd> · <kbd>W</kbd> <kbd>B</kbd> <kbd>E</kbd></th><td>Word / WORD motion</td></tr>
-            <tr><th scope="row"><kbd>0</kbd> <kbd>^</kbd> <kbd>$</kbd> · <kbd>g_</kbd></th><td>Line start, first non-space, end</td></tr>
-            <tr><th scope="row"><kbd>gg</kbd> <kbd>G</kbd> · <kbd>H</kbd> <kbd>M</kbd> <kbd>L</kbd></th><td>Indexed line / visible line</td></tr>
-            <tr><th scope="row"><kbd>3j</kbd> · <kbd>3w</kbd> · <kbd>3G</kbd></th><td>Counts; indexed target line</td></tr>
-            <tr><th scope="row"><kbd>f</kbd> <kbd>F</kbd> <kbd>t</kbd> <kbd>T</kbd> · <kbd>;</kbd> <kbd>,</kbd></th><td>Find / repeat character</td></tr>
-            <tr><th scope="row"><kbd>%</kbd> · <kbd>{</kbd> <kbd>}</kbd> · <kbd>(</kbd> <kbd>)</kbd></th><td>Bracket / block / sentence</td></tr>
-            <tr><th scope="row"><kbd>*</kbd> <kbd>#</kbd> · <kbd>n</kbd> <kbd>N</kbd></th><td>Word search / repeat</td></tr>
-            <tr><th scope="row"><kbd>ma</kbd> · <kbd>'a</kbd> · <kbd>`a</kbd></th><td>Set mark / jump to mark</td></tr>
-            <tr><th scope="row"><kbd>Ctrl+d</kbd> <kbd>Ctrl+u</kbd> · <kbd>Ctrl+f</kbd> <kbd>Ctrl+b</kbd> · <kbd>zz</kbd> <kbd>zt</kbd> <kbd>zb</kbd></th><td>Half / full page / align</td></tr>
-            <tr><th scope="row"><kbd>v</kbd> <kbd>V</kbd> · <kbd>o</kbd> · <kbd>y</kbd> <kbd>Y</kbd></th><td>Char / line selection, swap, copy</td></tr>
-            <tr><th scope="row"><kbd>s</kbd> or <kbd>/</kbd> · query · label</th><td>Flash jump; Hangul IME supported</td></tr>
-            <tr><th scope="row"><kbd>g f</kbd> · <kbd>g F</kbd></th><td>Link hints</td></tr>
-            <tr><th scope="row"><kbd>Ctrl+o</kbd> <kbd>Ctrl+i</kbd> · <kbd>g J</kbd></th><td>Jump back / forward; toggle jump list</td></tr>
-            <tr><th scope="row"><kbd>Enter</kbd> · <kbd>gi</kbd> <kbd>gI</kbd></th><td>Cursor click / input focus</td></tr>
-            <tr><th scope="row"><kbd>?</kbd> · <kbd>Esc</kbd></th><td>Open help / close help, cancel</td></tr>
-          </tbody>
-        </table>
-      </div>
-    </section>
-
-    <section class="panel" aria-labelledby="backup-title">
-      <h2 id="backup-title">Backup</h2>
-      <p class="help">Export or import these settings as JSON. Only enabled and hintSize are read.</p>
-      <div class="buttons">
-        <button id="export" class="button" type="button">Export settings</button>
-        <button id="import" class="button" type="button">Import settings</button>
-        <button id="reset" class="button danger" type="button">Reset to defaults</button>
-        <input id="import-file" type="file" accept="application/json,.json" hidden>
-      </div>
-    </section>
-  </main>
+  <div id="root"></div>
+  <script src="../vendor/preact.umd.js"></script>
+  <script src="../vendor/preact-hooks.umd.js"></script>
+  <script src="../vendor/htm.umd.js"></script>
   <script src="options.js"></script>
 </body>
 </html>
