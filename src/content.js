@@ -2,7 +2,7 @@
   'use strict';
 
   const HOST_ID = 'lazyvim-flash-host';
-  const VERSION = '1.1.4';
+  const VERSION = '1.1.5';
   const MAX_COUNT = 999;
   const MAX_QUERY = 40;
   const MAX_JUMPS = 50;
@@ -10,6 +10,9 @@
   const MODAL_FOCUS_GRACE_MS = 500;
   const JAMO_ONLY = /^[\u3131-\u318E]$/;
   const IME_KEYS = new Set(['HangulMode', 'Process', 'Alt', 'AltGraph']);
+  const PLACEHOLDER_INPUT_TYPES = new Set([
+    'text', 'search', 'url', 'tel', 'email', 'password', 'number'
+  ]);
   const IME_CODES = new Set(['Lang1', 'Lang2', 'AltRight', 'AltLeft']);
   const MODAL_SELECTOR =
     'dialog[open], [aria-modal="true"], [role="dialog"], [role="alertdialog"]';
@@ -344,7 +347,8 @@
         height: item.labelRect.height
       },
       distance: item.distance,
-      absIndex: 0
+      absIndex: 0,
+      placeholder: Boolean(item.placeholder)
     })) : [];
     const matchRects = [];
     if (flash) {
@@ -400,7 +404,8 @@
             width: item.rect.width,
             height: item.rect.height
           },
-          text: item.text
+          text: item.text,
+          placeholder: Boolean(item.placeholder)
         }))
       } : null,
       visual: selection ? {
@@ -1625,8 +1630,30 @@
     return text.replace(/\s+/g, ' ').trim().slice(0, 80);
   }
 
+  function supportsPlaceholderHint(item) {
+    if (item.kind !== 'input') return false;
+    const element = item.element;
+    if (!element || element.value !== '') return false;
+    if (element.tagName === 'TEXTAREA') return true;
+    if (element.tagName !== 'INPUT') return false;
+    const type = (element.getAttribute('type') || 'text').toLowerCase();
+    return PLACEHOLDER_INPUT_TYPES.has(type);
+  }
+
+  function restoreLinkPlaceholders() {
+    if (!links) return;
+    for (const item of links.items) {
+      if (!item.placeholder) continue;
+      const element = item.element;
+      if (element.getAttribute('placeholder') !== item.label) continue;
+      if (item.placeholderOriginal === null) element.removeAttribute('placeholder');
+      else element.setAttribute('placeholder', item.placeholderOriginal);
+    }
+  }
+
   function enterLinks(newTab) {
     if (mode === 'links') return true;
+    restoreLinkPlaceholders();
     const items = root.Links.collect(document.body || document.documentElement);
     const origin = cursorRect();
     const originX = origin.left + origin.width / 2;
@@ -1651,6 +1678,11 @@
       item.labelRect = {
         x: left, y: top, left, top, right: left + width, bottom: top + height, width, height
       };
+      if (supportsPlaceholderHint(item)) {
+        item.placeholder = true;
+        item.placeholderOriginal = item.element.getAttribute('placeholder');
+        item.element.setAttribute('placeholder', item.label);
+      }
     }
     links = { newTab: Boolean(newTab), items: items.slice(0, labels.length) };
     mode = 'links';
@@ -1663,6 +1695,7 @@
 
   function exitLinks(action = 'links-exit') {
     if (mode !== 'links' && !links) return;
+    restoreLinkPlaceholders();
     links = null;
     setMode('normal');
     closeJumpPanel();
@@ -1675,6 +1708,7 @@
     const newTab = links.newTab;
     const element = item.element;
     const kind = item.kind;
+    restoreLinkPlaceholders();
     links = null;
     setMode('normal');
     closeJumpPanel();
@@ -2402,6 +2436,7 @@
     if (!enabled) {
       clearParser();
       closeJumpPanel();
+      restoreLinkPlaceholders();
       if (helpOpen) {
         helpOpen = false;
         if (help) help.close();

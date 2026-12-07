@@ -24,6 +24,9 @@ const LINKS = `<!doctype html><meta charset="utf-8"><title>links</title>
 <style>body{font:16px/1.6 monospace;margin:40px}button,input{font:inherit;margin:8px}</style>
 <body><h1>links</h1><a id="target-link" href="${TARGET}">target link</a>
 <button id="button">plain button</button><input id="name" placeholder="Name field">
+<input id="bare">
+<input id="filled" value="Filled value" placeholder="Filled field">
+<textarea id="note" placeholder="Note field"></textarea>
 <button disabled>disabled button</button><a href="/hidden" style="display:none">hidden link</a></body>`;
 
 const results = [];
@@ -202,6 +205,89 @@ try {
     await options2.waitForFunction(() => document.getElementById('status')?.textContent === 'Saved',
       null, { timeout: 3000 });
     await options2.close();
+  });
+
+  await step('T105-6 empty text fields show the hint in their placeholder', async () => {
+    await boot('/links');
+    await key('g'); await key('f');
+    let s = await waitState((s) => s.mode === 'links', 3000, 'placeholder links');
+    const placeholderItems = s.links.items.filter((item) => item.placeholder === true);
+    assert(placeholderItems.length === 3,
+      `placeholder items ${placeholderItems.length}: ${JSON.stringify(s.links.items)}`);
+
+    const nameItem = s.links.items.find((item) => item.text === 'Name field');
+    const noteItem = s.links.items.find((item) => item.text === 'Note field');
+    const filledItem = s.links.items.find((item) => item.text === 'Filled value');
+    const bareItem = s.links.items.find((item) => item.text === '' && item.placeholder === true);
+    assert(nameItem && nameItem.placeholder === true, `#name item ${JSON.stringify(nameItem)}`);
+    assert(noteItem && noteItem.placeholder === true, `#note item ${JSON.stringify(noteItem)}`);
+    assert(bareItem && bareItem.placeholder === true, `#bare item ${JSON.stringify(bareItem)}`);
+    assert(filledItem && filledItem.placeholder === false,
+      `#filled item ${JSON.stringify(filledItem)}`);
+
+    let live = await page.evaluate(() => {
+      const read = (id) => {
+        const el = document.getElementById(id);
+        return el ? { placeholder: el.getAttribute('placeholder'), value: el.value } : null;
+      };
+      return { name: read('name'), bare: read('bare'), note: read('note'), filled: read('filled') };
+    });
+    assert(live.name.placeholder === nameItem.label,
+      `#name live placeholder ${live.name.placeholder} != ${nameItem.label}`);
+    assert(live.note.placeholder === noteItem.label,
+      `#note live placeholder ${live.note.placeholder} != ${noteItem.label}`);
+    assert(live.bare.placeholder === bareItem.label,
+      `#bare live placeholder ${live.bare.placeholder} != ${bareItem.label}`);
+    assert(live.filled.placeholder === 'Filled field' && live.filled.value === 'Filled value',
+      `#filled changed: ${JSON.stringify(live.filled)}`);
+
+    const visibleHints = await page.evaluate(() => {
+      const root = document.getElementById('lazyvim-flash-host')?.shadowRoot;
+      if (!root) return null;
+      return [...root.querySelectorAll('.hint')].filter((el) => !el.hidden)
+        .map((el) => el.textContent);
+    });
+    assert(visibleHints, 'no shadow root');
+    assert(visibleHints.length === s.links.items.length - placeholderItems.length,
+      `visible hints ${visibleHints.length}, expected ${s.links.items.length - placeholderItems.length}`);
+    assert(visibleHints.includes(filledItem.label), '#filled overlay hint missing');
+    for (const item of placeholderItems) {
+      assert(!visibleHints.includes(item.label), `overlay badge drawn for ${item.label}`);
+    }
+
+    await key('Escape');
+    s = await waitState((s) => s.mode === 'normal' && !s.links, 2000, 'placeholder links exit');
+    live = await page.evaluate(() => {
+      const read = (id) => {
+        const el = document.getElementById(id);
+        return el ? { placeholder: el.getAttribute('placeholder'), value: el.value } : null;
+      };
+      return { name: read('name'), bare: read('bare'), note: read('note'), filled: read('filled') };
+    });
+    assert(live.name.placeholder === 'Name field', `#name restored ${live.name.placeholder}`);
+    assert(live.note.placeholder === 'Note field', `#note restored ${live.note.placeholder}`);
+    assert(live.bare.placeholder === null, `#bare still has ${live.bare.placeholder}`);
+    assert(live.filled.placeholder === 'Filled field' && live.filled.value === 'Filled value',
+      `#filled changed on exit: ${JSON.stringify(live.filled)}`);
+
+    await key('g'); await key('f');
+    s = await waitState((s) => s.mode === 'links', 3000, 'placeholder links re-enter');
+    const noteAgain = s.links.items.find((item) => item.text === 'Note field');
+    assert(noteAgain && noteAgain.placeholder === true,
+      `#note re-enter item ${JSON.stringify(noteAgain)}`);
+    live = await page.evaluate(() => ({
+      placeholder: document.getElementById('note').getAttribute('placeholder')
+    }));
+    assert(live.placeholder === noteAgain.label,
+      `#note re-entered placeholder ${live.placeholder} != ${noteAgain.label}`);
+    await key(noteAgain.label);
+    s = await waitState((s) => s.mode === 'normal' && !s.links, 3000, 'note activated');
+    const focused = await page.evaluate(() => ({
+      id: document.activeElement?.id,
+      placeholder: document.getElementById('note').getAttribute('placeholder')
+    }));
+    assert(focused.id === 'note', `activeElement ${focused.id}`);
+    assert(focused.placeholder === 'Note field', `#note activation restored ${focused.placeholder}`);
   });
 
   await step('no page errors', async () => {

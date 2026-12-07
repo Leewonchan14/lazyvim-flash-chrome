@@ -36,7 +36,7 @@ Chrome MV3 확장 프로그램으로, 일반 웹 페이지에서 Vim 방식으�
 | `Ctrl+o` / `Ctrl+i` · `gJ` | 점프 이동; 목록 패널을 표시/고정합니다. |
 | `v` / `V` / `o` / `y` / `Y` | 문자/줄 비주얼 선택, 앵커 교환, 복사 |
 | `s` 또는 `/` · 검색어 · 힌트 문자 | 플래시 점프; 한글 IME 조합 입력 지원. 화면에 없으면 가장 가까운 화면 밖 매치로 스크롤 |
-| `g f` / `g F` | 링크·버튼·입력 힌트; 현재 탭 / 새 탭에서 열기. `Esc` 취소 |
+| `g f` / `g F` | 링크·버튼·입력 힌트; 현재 탭 / 새 탭에서 열기. 빈 텍스트 필드는 힌트를 placeholder로 표시합니다. `Esc` 취소 |
 | `?` | 현재 모드와 전체 키맵 도움말; `Esc` 또는 `?`로 닫기, Options 열기 |
 | `Alt+Shift+L` (Mac `⌥⇧L`) | LazyVim 모드 전체 켜기/끄기 — 팝업 스위치와 동기화, `chrome://extensions/shortcuts`에서 변경 |
 | `Alt+F` (Mac `⌥F`) | 꺼져 있으면 켜고 바로 플래시 검색 시작 — 입력 필드에서는 `ƒ` 입력 유지 |
@@ -78,7 +78,7 @@ python3 scripts/build-release-zip.py . dist/lazyvim-flash-chrome.zip --top lazyv
 cd tests
 npm install
 npm test                # 47 E2E checks
-npm run test:features   # 6 offscreen/link/help/options checks
+npm run test:features   # 7 offscreen/link/help/options checks
 npm run test:matrix     # 591-case matrix
 ```
 

@@ -223,6 +223,10 @@
         const element = hintElements[i];
         if (i < hintData.length) {
           const hint = hintData[i];
+          if (hint.placeholder) {
+            element.hidden = true;
+            continue;
+          }
           element.hidden = false;
           if (element.textContent !== hint.label) element.textContent = hint.label;
           const label = hint.labelRect;
