@@ -2,7 +2,7 @@
   'use strict';
 
   const HOST_ID = 'lazyvim-flash-host';
-  const VERSION = '1.1.1';
+  const VERSION = '1.1.2';
   const MAX_COUNT = 999;
   const MAX_QUERY = 40;
   const MAX_JUMPS = 50;
