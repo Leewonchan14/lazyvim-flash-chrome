@@ -399,9 +399,12 @@ function withTimeout(promise, ms) {
 // ================================================================ 1. SHORTCUTS
 const SHORTCUT_KEYS = ['K', 'P', 'F', 'S', 'L', 'R', 'T', 'J', 'O', 'I'];
 const OWNED_CTRL = new Set(['D', 'U', 'F', 'B', 'E', 'Y', 'O', 'I']);
+// Alt+F is extension-owned since v1.1.3: it turns the mode on (if needed) and enters flash.
+const OWNED_ALT = new Set(['F']);
 const PASS_SETS_NORMAL = ['Meta', 'Meta+Shift', 'Alt', 'Control+Alt', 'Control+Shift', 'Shift+Alt', 'Meta+Alt'];
 for (const set of PASS_SETS_NORMAL) {
   for (const key of SHORTCUT_KEYS) {
+    if (set === 'Alt' && OWNED_ALT.has(key)) continue;
     const combo = `${set}+${key}`;
     C('shortcuts', `SC-N-${set.replaceAll('+', '-')}-${key}`,
       `site document keydown receives ${combo} (extension does not own it)`,
@@ -446,6 +449,7 @@ for (const key of SHORTCUT_KEYS) {
 // Flash mode pass-through (query entry with visible hints; combos must not edit query).
 for (const set of ['Meta', 'Meta+Shift', 'Alt', 'Control+Alt', 'Control+Shift']) {
   for (const key of SHORTCUT_KEYS) {
+    if (set === 'Alt' && OWNED_ALT.has(key)) continue;
     const combo = `${set}+${key}`;
     C('shortcuts', `SC-F-${set.replaceAll('+', '-')}-${key}`,
       `flash mode: site document keydown receives ${combo}; query stays empty`,
@@ -469,6 +473,34 @@ for (const set of ['Meta', 'Meta+Shift', 'Alt', 'Control+Alt', 'Control+Shift'])
       });
   }
 }
+// Alt+F is deliberately handled since v1.1.3 (turn on + flash).
+C('shortcuts', 'SC-OWN-Alt-f', 'Alt+F is extension-owned: enters flash and never reaches the site listener',
+  'boot; install listener; Alt+F', async () => {
+    await boot();
+    await siteListener();
+    await resetSiteHits();
+    await kb('Alt+F', 150);
+    const hit = findHit(await siteHits(), 'Alt+F');
+    const s = await state();
+    ok(!hit, 'no Alt+F keydown reaches site', JSON.stringify(hit || {}));
+    eq(s.mode, 'flash', 'flash mode entered');
+    eq(s.enabled, true, 'enabled after Alt+F');
+    return { actual: `mode=flash, lastAction=${s.lastAction}` };
+  });
+C('shortcuts', 'SC-OWN-Alt-f-flash', 'Alt+F in flash stays extension-owned and leaves the query unchanged',
+  'boot; s; install listener; Alt+F', async () => {
+    await boot();
+    await enterFlash();
+    await siteListener();
+    await resetSiteHits();
+    await kb('Alt+F', 150);
+    const hit = findHit(await siteHits(), 'Alt+F');
+    const s = await state();
+    ok(!hit, 'no Alt+F keydown reaches site in flash', JSON.stringify(hit || {}));
+    eq(s.mode, 'flash', 'flash mode preserved');
+    eq(s.flash?.query, '', 'flash query untouched');
+    return { actual: 'mode=flash, query=""' };
+  });
 // Control-owned combos are deliberately handled.
 C('shortcuts', 'SC-OWN-Ctrl-d', 'Ctrl+d swallowed by extension and scrolls window down ~half page',
   'boot; click p1; install listener; Ctrl+d', async () => {

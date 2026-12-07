@@ -13,6 +13,12 @@ header { display: flex; align-items: center; justify-content: space-between; gap
 h1 { margin: 0; font-size: 15px; line-height: 1.2; white-space: nowrap; }
 .subtitle { margin: 4px 0 0; color: GrayText; font-size: 11px; }
 #status { min-height: 18px; margin: 10px 0 12px; color: GrayText; font-size: 11px; }
+#status.on { color: #1f883d; }
+#status.off { color: #cf222e; }
+@media (prefers-color-scheme: dark) {
+  #status.on { color: #3fb950; }
+  #status.off { color: #f85149; }
+}
 .hint { margin: -8px 0 12px; color: GrayText; font-size: 10px; }
 h2 { margin: 0 0 7px; font-size: 12px; }
 dl { margin: 0; }

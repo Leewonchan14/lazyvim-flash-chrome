@@ -8,12 +8,15 @@
   let available = false;
 
   const isMac = /Mac|iPhone|iPad/.test(navigator.userAgentData?.platform || navigator.platform || '');
-  if (hint) hint.textContent = isMac ? 'Toggle: ⌥⇧L' : 'Toggle: Alt+Shift+L';
+  if (hint) hint.textContent = isMac ? 'Toggle: ⌥⇧L · Flash: ⌥F' : 'Toggle: Alt+Shift+L · Flash: Alt+F';
 
   function setStatus(enabled, message) {
     checkbox.checked = enabled;
     checkbox.disabled = !available;
-    status.textContent = message || (enabled ? 'Enabled on all pages' : 'Disabled on all pages');
+    status.textContent = message ||
+      (enabled ? 'ON · Enabled on all pages' : 'OFF · Disabled on all pages');
+    status.classList.toggle('on', enabled);
+    status.classList.toggle('off', !enabled);
   }
 
   function storage() {

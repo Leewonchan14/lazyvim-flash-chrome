@@ -2,7 +2,7 @@
   'use strict';
 
   const HOST_ID = 'lazyvim-flash-host';
-  const VERSION = '1.1.2';
+  const VERSION = '1.1.3';
   const MAX_COUNT = 999;
   const MAX_QUERY = 40;
   const MAX_JUMPS = 50;
@@ -1342,14 +1342,14 @@
     writeState('visual-copy');
   }
 
-  function showToast(message) {
+  function showToast(message, duration = 1200) {
     toastText = message;
     renderer.setToast(message);
     clearTimeout(toastTimer);
     toastTimer = window.setTimeout(() => {
       toastText = '';
       renderer.setToast('');
-    }, 1200);
+    }, duration);
   }
 
   function focusInput(last) {
@@ -1545,6 +1545,24 @@
       flashInput.focus();
     }
     writeState('flash-enter');
+  }
+
+  function startFlashFromShortcut() {
+    if (!enabled) {
+      setEnabled(true);
+      try {
+        if (typeof chrome !== 'undefined' && chrome.storage?.sync?.set) {
+          chrome.storage.sync.set({ enabled: true }, () => {
+            void chrome.runtime.lastError;
+          });
+        }
+      } catch (_) {
+        // Persistence is best-effort; local state is already on.
+      }
+    }
+    if (helpOpen) closeHelp();
+    if (mode === 'links') exitLinks('links-exit');
+    enterFlash();
   }
 
   function clearFlashInput() {
@@ -2040,6 +2058,14 @@
   }
 
   function onKeydown(event) {
+    if (!event.defaultPrevented && event.altKey && !event.ctrlKey && !event.metaKey &&
+        !event.shiftKey && event.code === 'KeyF') {
+      if (isEditable()) return;
+      event.preventDefault();
+      event.stopPropagation();
+      startFlashFromShortcut();
+      return;
+    }
     if (!enabled || event.defaultPrevented) return;
     if (mode === 'links') {
       handleLinksKeydown(event);
@@ -2372,7 +2398,7 @@
     const next = value !== false;
     if (enabled === next) return;
     enabled = next;
-    showToast('LazyVim mode ' + (enabled ? 'ON' : 'OFF'));
+    showToast('LazyVim mode ' + (enabled ? 'ON' : 'OFF'), 2600);
     if (!enabled) {
       clearParser();
       closeJumpPanel();
@@ -2394,6 +2420,13 @@
       writeState('toggle');
       scheduleModalCheck();
     }
+  }
+
+  if (typeof chrome !== 'undefined' && chrome.runtime?.onMessage?.addListener) {
+    chrome.runtime.onMessage.addListener(message => {
+      if (message?.type !== 'vimflash:flash') return;
+      startFlashFromShortcut();
+    });
   }
 
   try {

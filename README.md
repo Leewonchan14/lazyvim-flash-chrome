@@ -39,12 +39,17 @@ Chrome MV3 확장 프로그램으로, 일반 웹 페이지에서 Vim 방식으�
 | `g f` / `g F` | 링크·버튼·입력 힌트; 현재 탭 / 새 탭에서 열기. `Esc` 취소 |
 | `?` | 현재 모드와 전체 키맵 도움말; `Esc` 또는 `?`로 닫기, Options 열기 |
 | `Alt+Shift+L` (Mac `⌥⇧L`) | LazyVim 모드 전체 켜기/끄기 — 팝업 스위치와 동기화, `chrome://extensions/shortcuts`에서 변경 |
+| `Alt+F` (Mac `⌥F`) | 꺼져 있으면 켜고 바로 플래시 검색 시작 — 입력 필드에서는 `ƒ` 입력 유지 |
 | 플래시의 `Enter` / `Backspace` / `Esc` | 가까운 일치 항목 선택 / 검색어 수정 / 취소 |
 | `Enter` (normal/visual) | 커서 위치를 클릭합니다. |
 | `gi` / `gI` · `Esc` | 첫/마지막 입력 요소에 포커스; `Esc`는 IME 싱크로 복귀합니다. |
 | 방향키 · `Home` / `End` · `Backspace` · `Space` | Vim 이동 및 페이지 스크롤 |
 
 일반 모드 커서는 페이지 텍스트에서 마우스로 클릭해 이동할 수도 있습니다. `Enter`는 일반/비주얼 모드에서 커서 위치를 클릭하고, `gi` / `gI`는 첫/마지막 입력 요소에 포커스를 둡니다. Escape로 입력 요소에서 빠져나오면 IME 싱크로 돌아갑니다. 입력 필드나 편집 가능한 영역에 포커스가 있으면 키 입력을 가로채지 않습니다. **사이트·브라우저 단축키(`Cmd/Ctrl+K`, `Ctrl+Shift+P`, `Alt+K` 등)는 IME 싱크가 포커스여도 페이지로 전달됩니다.** 확장이 의도적으로 소유한 `Ctrl+d/u/f/b/e/y/o/i`만 가로챕니다. 한/영 입력기는 플래시 외부에서도 확장 프로그램이 활성화된 동안 동작합니다. 모달(`dialog`/`aria-modal`) 안에서도 커서·플래시가 동작하며, 모달이 열리면 포커스가 IME 싱크로 이동합니다. 한글 모드에서 `s`로 진입할 때 조합 중이던 자모(`ㄴ` 등)는 버려집니다. 플래시 힌트 라벨은 flash.nvim 기본의 **손에 잘 맞는 홈로우 우선** 순서(`asdfghjklqwertyuiopzxcvbnm` + 대문자)를 쓰고, **단어 시작 앵커가 아니라 실제 매치 위치에서 커서까지의 거리순**으로 배정됩니다. 검색어를 이어붙일 수 있는 문자는 라벨에서 제외됩니다. `?` 도움말은 현재 모드를 보여 주고, `g f`/`g F` 링크 힌트와 Options를 안내합니다.
+
+## ON/OFF 표시
+
+툴바 배지가 `ON`(초록) 또는 `OFF`(회색)으로 현재 상태를 항상 보여 줍니다. `Alt+Shift+L`(Mac `⌥⇧L`)로 토글하면 오버레이가 꺼져 있어도 페이지에 `LazyVim mode ON` / `LazyVim mode OFF` 토스트가 약 2.6초 표시됩니다. `Alt+F`(Mac `⌥F`)는 모드가 꺼져 있으면 켜고 바로 플래시 검색을 시작합니다.
 
 ## 제한 사항
 
@@ -63,10 +68,16 @@ Chrome MV3 확장 프로그램으로, 일반 웹 페이지에서 Vim 방식으�
 
 빌드 단계가 없습니다. 테스트는 실제 Chromium에 이 디렉터리를 `--load-extension`으로 싣고 Playwright가 진짜 키 입력을 보냅니다.
 
+릴리즈 zip은 저장소 루트에서 다음과 같이 만듭니다(결정적 엔트리 순서, `.sha256` 동봉).
+
+```sh
+python3 scripts/build-release-zip.py . dist/lazyvim-flash-chrome.zip --top lazyvim-flash
+```
+
 ```sh
 cd tests
 npm install
-npm test                # 42 E2E checks
+npm test                # 46 E2E checks
 npm run test:features   # 6 offscreen/link/help/options checks
 npm run test:matrix     # 591-case matrix
 ```

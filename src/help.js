@@ -187,7 +187,8 @@
     const body = element('div', 'lv-help-body');
     body.append(
       section('Toggle', [
-        line([key('Alt+Shift+L'), ' — turn LazyVim Flash on or off'])
+        line([key('Alt+Shift+L'), ' — turn LazyVim Flash on or off']),
+        line([key('Alt+F'), ' / ', key('⌥F'), ' — turn on + flash search'])
       ]),
       section('Motions', [
         line([key('h j k l'), ' character / visual-line motion · ', key('w b e'), ' words · ', key('gg G'), ' line ends']),

@@ -147,8 +147,8 @@
     pill.className = 'pill';
     toast.className = 'toast';
     toast.hidden = true;
-    layer.append(matches, selections, cursor, hints, pill, toast, jumpPanel, flashInput);
-    shadow.append(style, layer);
+    layer.append(matches, selections, cursor, hints, pill, jumpPanel, flashInput);
+    shadow.append(style, layer, toast);
 
     const matchElements = [];
     const selectionElements = [];

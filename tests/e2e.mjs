@@ -121,6 +121,13 @@ function extensionId(dir) {
   return id;
 }
 
+async function openPopup() {
+  const popup = await context.newPage();
+  await popup.goto(`chrome-extension://${extensionId(EXT)}/popup/popup.html`);
+  await popup.waitForSelector('#enabled', { timeout: 5000 });
+  return popup;
+}
+
 try {
   // ---------------------------------------------------------------- T1 boot
   let s0;
@@ -1272,6 +1279,141 @@ try {
     assert(on.flag === 'true', `vimflashEnabled after second toggle: ${on.flag}`);
     assert(on.toast === 'LazyVim mode ON', `toast after second toggle: ${JSON.stringify(on.toast)}`);
     await popup.waitForFunction(() => document.getElementById('enabled').checked === true, null, { timeout: 3000 });
+    await popup.close();
+    await page.bringToFront();
+  });
+
+  // ---------------------------------------------------------------- T39 toolbar badge
+  await step('T39 toolbar badge mirrors the enabled state', async () => {
+    await boot();
+    const popup = await openPopup();
+    const readBadge = () => popup.evaluate(async () => ({
+      text: await chrome.action.getBadgeText({}),
+      color: await chrome.action.getBadgeBackgroundColor({}),
+    }));
+    await popup.waitForFunction(async () => (await chrome.action.getBadgeText({})) === 'ON',
+      null, { timeout: 5000 });
+    const on = await readBadge();
+    assert(on.text === 'ON', `initial badge text ${JSON.stringify(on.text)}`);
+    assert(Array.isArray(on.color) && on.color.length >= 3,
+      `badge background is not a color array: ${JSON.stringify(on.color)}`);
+    assert(on.color[1] > on.color[0] && on.color[1] > on.color[2],
+      `ON badge is not green: ${JSON.stringify(on.color)}`);
+
+    const offResponse = await popup.evaluate(() => chrome.runtime.sendMessage({ type: 'vimflash:toggle' }));
+    assert(offResponse?.ok === true && offResponse.enabled === false,
+      `toggle-off response ${JSON.stringify(offResponse)}`);
+    await waitState((s) => s.enabled === false, 4000, 'badge-off state');
+    await popup.waitForFunction(async () => (await chrome.action.getBadgeText({})) === 'OFF',
+      null, { timeout: 4000 });
+    const off = await readBadge();
+    assert(off.text === 'OFF', `badge text after toggle ${JSON.stringify(off.text)}`);
+    assert(JSON.stringify(off.color) !== JSON.stringify(on.color),
+      `badge background did not change: ${JSON.stringify(on.color)}`);
+
+    const onResponse = await popup.evaluate(() => chrome.runtime.sendMessage({ type: 'vimflash:toggle' }));
+    assert(onResponse?.ok === true && onResponse.enabled === true,
+      `toggle-on response ${JSON.stringify(onResponse)}`);
+    await waitState((s) => s.enabled === true, 4000, 'badge-on state');
+    await popup.waitForFunction(async () => (await chrome.action.getBadgeText({})) === 'ON',
+      null, { timeout: 4000 });
+    const onAgain = await readBadge();
+    assert(onAgain.text === 'ON', `badge text after re-enable ${JSON.stringify(onAgain.text)}`);
+    assert(JSON.stringify(onAgain.color) === JSON.stringify(on.color),
+      `badge background after re-enable ${JSON.stringify(onAgain.color)}`);
+    await popup.close();
+    await page.bringToFront();
+  });
+
+  // ---------------------------------------------------------------- T40 Alt+F
+  await step('T40 Alt+F turns the extension on and enters flash; real inputs keep typing', async () => {
+    await boot();
+    const popup = await openPopup();
+    await popup.evaluate(() => new Promise((resolve) =>
+      chrome.storage.sync.set({ enabled: false }, resolve)));
+    await waitState((s) => s.enabled === false, 4000, 'T40 disabled');
+    await page.bringToFront();
+    await page.mouse.click(400, 700);
+    await page.waitForTimeout(80);
+
+    await page.keyboard.press('Alt+f');
+    let s = await waitState((st) => st.enabled === true && st.mode === 'flash',
+      4000, 'T40 Alt+F on + flash');
+    const stored = await popup.evaluate(() => new Promise((resolve) =>
+      chrome.storage.sync.get('enabled', resolve)));
+    assert(stored?.enabled === true, `storage after Alt+F ${JSON.stringify(stored)}`);
+
+    await page.keyboard.type('fla', { delay: 40 });
+    s = await waitState((st) => st.flash && st.flash.query === 'fla', 3000, 'T40 Alt+F query');
+    assert(s.flash.matchCount >= 3, `matchCount after fla: ${s.flash.matchCount}`);
+    await key('Escape');
+    await waitState((st) => st.mode === 'normal', 3000, 'T40 escape');
+
+    await page.keyboard.press('Alt+f');
+    await waitState((st) => st.mode === 'flash', 3000, 'T40 Alt+F while enabled');
+    await key('Escape');
+    await waitState((st) => st.mode === 'normal', 3000, 'T40 second escape');
+
+    const input = page.locator('#text-input');
+    await input.click();
+    const valueBefore = await input.inputValue();
+    await page.keyboard.press('Alt+f');
+    await page.waitForTimeout(250);
+    s = await state();
+    assert(s.mode === 'normal', `Alt+F while editing changed mode: ${s.mode}`);
+    assert((await input.inputValue()) === valueBefore, 'Alt+F changed the input value');
+    await popup.close();
+    await page.bringToFront();
+  });
+
+  // ---------------------------------------------------------------- T41 OFF toast
+  await step('T41 toggle toast is visible while the overlay is OFF', async () => {
+    await boot();
+    const popup = await openPopup();
+    const setStoredEnabled = (enabled) => popup.evaluate((value) => new Promise((resolve) =>
+      chrome.storage.sync.set({ enabled: value }, resolve)), enabled);
+    const toastInfo = () => page.evaluate(() => {
+      const root = document.getElementById('lazyvim-flash-host').shadowRoot;
+      const toast = root.querySelector('.toast');
+      const style = getComputedStyle(toast);
+      const rect = toast.getBoundingClientRect();
+      return {
+        text: toast.textContent,
+        hidden: toast.hidden,
+        display: style.display,
+        width: rect.width,
+      };
+    });
+    const waitToastText = (text, timeout) => page.waitForFunction((expected) => {
+      const root = document.getElementById('lazyvim-flash-host').shadowRoot;
+      return root.querySelector('.toast')?.textContent === expected;
+    }, text, { timeout });
+
+    await setStoredEnabled(false);
+    await page.bringToFront();
+    await waitState((s) => s.enabled === false, 4000, 'T41 disabled');
+    await waitToastText('LazyVim mode OFF', 3000);
+    const layerHidden = await page.evaluate(() =>
+      document.getElementById('lazyvim-flash-host').shadowRoot.getElementById('layer').hidden);
+    assert(layerHidden === true, 'layer should be hidden while disabled');
+    const offToast = await toastInfo();
+    assert(offToast.text === 'LazyVim mode OFF', `OFF toast text ${JSON.stringify(offToast.text)}`);
+    assert(offToast.hidden === false && offToast.display !== 'none' && offToast.width > 0,
+      `OFF toast is not visible: ${JSON.stringify(offToast)}`);
+
+    await page.waitForFunction(() => {
+      const root = document.getElementById('lazyvim-flash-host').shadowRoot;
+      return root.querySelector('.toast')?.hidden === true;
+    }, null, { timeout: 4000 });
+
+    await setStoredEnabled(true);
+    await page.bringToFront();
+    await waitState((s) => s.enabled === true, 4000, 'T41 enabled');
+    await waitToastText('LazyVim mode ON', 3000);
+    const onToast = await toastInfo();
+    assert(onToast.text === 'LazyVim mode ON', `ON toast text ${JSON.stringify(onToast.text)}`);
+    assert(onToast.hidden === false && onToast.display !== 'none' && onToast.width > 0,
+      `ON toast is not visible: ${JSON.stringify(onToast)}`);
     await popup.close();
     await page.bringToFront();
   });
