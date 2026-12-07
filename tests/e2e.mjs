@@ -134,6 +134,10 @@ async function activeEl() {
     return el ? (el.id || el.tagName) : null;
   });
 }
+async function pillText() {
+  return page.evaluate(() =>
+    document.getElementById('lazyvim-flash-host').shadowRoot.querySelector('.pill')?.textContent || '');
+}
 function near(a, b, tol) { return Math.abs(a - b) <= tol; }
 
 // Chromium derives an unpacked extension's id from sha256(absolute path).
@@ -1078,7 +1082,7 @@ try {
     let s = await state();
     assert(s.flash && s.flash.query === '', `entry jamo leaked: ${JSON.stringify(s.flash && s.flash.query)}`);
     await key('Escape');
-    // 2) lone jamo typed inside flash is discarded
+    // 2) legit lone jamo typed inside flash stays in the query and pill
     await boot();
     await key('s');
     await waitState((s) => s.mode === 'flash', 2000, 'flash for jamo');
@@ -1087,7 +1091,8 @@ try {
     await cdp.send('Input.insertText', { text: 'ㄴ' });
     await page.waitForTimeout(300);
     s = await state();
-    assert(s.flash && s.flash.query === '', `lone jamo stuck: ${JSON.stringify(s.flash && s.flash.query)}`);
+    assert(s.flash && s.flash.query === 'ㄴ', `lone jamo dropped: ${JSON.stringify(s.flash && s.flash.query)}`);
+    assert((await pillText()).includes('s: ㄴ'), `pill missing lone jamo: ${JSON.stringify(await pillText())}`);
     await key('Escape');
     // 3) real Korean composition updates query live and matches
     await boot();
@@ -1503,6 +1508,88 @@ try {
     assert(badge.layerHidden !== true, '#layer should be visible again');
     await popup.close();
     await page.bringToFront();
+  });
+
+  // ---------------------------------------------------------------- T43 pre-entry composition
+  await step('T43 pre-entry composition does not leak into flash query', async () => {
+    await boot();
+    const cdp = await context.newCDPSession(page);
+    await cdp.send('Input.imeSetComposition', { text: '한', selectionStart: 1, selectionEnd: 1 });
+    await page.waitForTimeout(120);
+    await key('s');
+    await waitState((s) => s.mode === 'flash', 2000, 'T43 entry while composing');
+    await cdp.send('Input.insertText', { text: '한' });
+    await page.waitForTimeout(300);
+    let s = await state();
+    assert(s.flash && s.flash.query === '',
+      `pre-entry composition leaked: ${JSON.stringify(s.flash && s.flash.query)}`);
+    const pill = await pillText();
+    assert(pill.startsWith('s: ') && !pill.includes('한'), `pre-entry pill ${JSON.stringify(pill)}`);
+    await key('Escape');
+    // entry residual jamo is still cleared
+    await boot();
+    await cdp.send('Input.imeSetComposition', { text: 'ㄴ', selectionStart: 1, selectionEnd: 1 });
+    await page.waitForTimeout(120);
+    await key('s');
+    await waitState((s) => s.mode === 'flash', 2000, 'T43 entry jamo');
+    await cdp.send('Input.insertText', { text: 'ㄴ' });
+    await page.waitForTimeout(300);
+    s = await state();
+    assert(s.flash && s.flash.query === '',
+      `entry residual leaked: ${JSON.stringify(s.flash && s.flash.query)}`);
+    await key('Escape');
+    await cdp.detach();
+  });
+
+  // ---------------------------------------------------------------- T44 immediate first jamo
+  await step('T44 first jamo right after entry is kept', async () => {
+    await boot();
+    const cdp = await context.newCDPSession(page);
+    await key('s');
+    await waitState((s) => s.mode === 'flash', 2000, 'T44 flash');
+    await page.waitForTimeout(100);
+    await cdp.send('Input.imeSetComposition', { text: 'ㅎ', selectionStart: 1, selectionEnd: 1 });
+    await page.waitForTimeout(120);
+    await cdp.send('Input.insertText', { text: 'ㅎ' });
+    await page.waitForTimeout(300);
+    const s = await state();
+    assert(s.flash && s.flash.query === 'ㅎ',
+      `first jamo dropped: ${JSON.stringify(s.flash && s.flash.query)}`);
+    assert((await pillText()).includes('s: ㅎ'),
+      `pill missing first jamo: ${JSON.stringify(await pillText())}`);
+    await key('Escape');
+    await cdp.detach();
+  });
+
+  // ---------------------------------------------------------------- T45 pill during composition
+  await step('T45 pill tracks live IME composition', async () => {
+    await boot();
+    await page.locator('#p-ko').scrollIntoViewIfNeeded();
+    await page.waitForTimeout(400);
+    await page.locator('#p-ko').click({ position: { x: 4, y: 10 } });
+    await waitState((s) => s.cursor.text.includes('플래시 한글'), 3000, 'T45 Korean p');
+    const cdp = await context.newCDPSession(page);
+    await key('s');
+    await waitState((s) => s.mode === 'flash', 2000, 'T45 flash');
+    let s;
+    for (const text of ['플', '플래', '플래시']) {
+      await cdp.send('Input.imeSetComposition', {
+        text, selectionStart: text.length, selectionEnd: text.length,
+      });
+      await page.waitForTimeout(180);
+      s = await state();
+      assert(s.flash && s.flash.composing === true,
+        `T45 composing false at ${text}: ${JSON.stringify(s.flash && s.flash.composing)}`);
+      assert(s.flash && s.flash.query === text,
+        `T45 query ${JSON.stringify(s.flash && s.flash.query)} != ${text}`);
+      const pill = await pillText();
+      assert(pill.includes(`s: ${text}`), `T45 pill at ${text}: ${JSON.stringify(pill)}`);
+    }
+    await cdp.send('Input.insertText', { text: '플래시' });
+    await waitState((s) => s.flash && s.flash.query === '플래시' && s.flash.matchCount === 2,
+      3000, 'T45 commit');
+    await key('Escape');
+    await cdp.detach();
   });
 
   // ---------------------------------------------------------------- T46 g prefix menu

@@ -77,7 +77,7 @@ python3 scripts/build-release-zip.py . dist/lazyvim-flash-chrome.zip --top lazyv
 ```sh
 cd tests
 npm install
-npm test                # 50 E2E checks
+npm test                # 53 E2E checks
 npm run test:features   # 8 offscreen/link/help/options checks
 npm run test:matrix     # 591-case matrix
 ```
