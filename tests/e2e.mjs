@@ -102,6 +102,29 @@ async function boot() {
   const s = await waitState((s) => s.mode === 'normal' && s.cursor && s.cursor.rect.width > 0, 8000, 'extension boot');
   return s;
 }
+async function prefixPanelInfo() {
+  return page.evaluate(() => {
+    const root = document.getElementById('lazyvim-flash-host').shadowRoot;
+    const panel = root.querySelector('.prefix-panel');
+    if (!panel) return null;
+    const badge = root.querySelector('.state-badge');
+    const style = getComputedStyle(panel);
+    const rect = panel.getBoundingClientRect();
+    const badgeRect = badge.getBoundingClientRect();
+    return {
+      text: panel.textContent,
+      hidden: panel.hidden,
+      display: style.display,
+      pointerEvents: style.pointerEvents,
+      width: rect.width,
+      right: rect.right,
+      bottom: rect.bottom,
+      badgeTop: badgeRect.top,
+      viewportWidth: window.innerWidth,
+      viewportHeight: window.innerHeight
+    };
+  });
+}
 async function activeEl() {
   return page.evaluate(() => {
     const host = document.getElementById('lazyvim-flash-host');
@@ -1480,6 +1503,90 @@ try {
     assert(badge.layerHidden !== true, '#layer should be visible again');
     await popup.close();
     await page.bringToFront();
+  });
+
+  // ---------------------------------------------------------------- T46 g prefix menu
+  await step('T46 g prefix menu', async () => {
+    await boot();
+    await key('g');
+    await waitState((s) => s.prefix === 'g', 2000, 'T46 g prefix');
+    let panel = await prefixPanelInfo();
+    assert(panel, 'prefix panel is missing');
+    assert(panel.hidden === false, 'prefix panel is hidden on g');
+    assert(panel.display !== 'none', `prefix panel display ${panel.display}`);
+    assert(panel.width > 100, `prefix panel width ${panel.width}`);
+    for (const keyLabel of ['gg', 'ge', 'gE', 'g_', 'gJ', 'gf', 'gF', 'gi', 'gI']) {
+      assert(panel.text.includes(keyLabel), `prefix panel text missing ${keyLabel}: ${JSON.stringify(panel.text)}`);
+    }
+    assert(panel.viewportWidth - panel.right <= 30,
+      `prefix panel right gap ${panel.viewportWidth - panel.right}px`);
+    const panelBottomGap = panel.viewportHeight - panel.bottom;
+    assert(panelBottomGap >= 30 && panelBottomGap <= 90,
+      `prefix panel bottom gap ${panelBottomGap}px`);
+    assert(panel.bottom <= panel.badgeTop,
+      `prefix panel bottom ${panel.bottom} overlaps badge top ${panel.badgeTop}`);
+    assert(panel.pointerEvents === 'none', `prefix panel pointer-events ${panel.pointerEvents}`);
+
+    await key('g');
+    let s = await waitState((st) => st.prefix === '' && st.lastAction === 'move', 2000, 'T46 gg');
+    assert(s.mode === 'normal', `T46 gg mode ${s.mode}`);
+    assert(s.cursor.lineIndex === 0, `T46 gg line ${s.cursor.lineIndex}`);
+    panel = await prefixPanelInfo();
+    assert(panel.hidden === true && panel.display === 'none',
+      `prefix panel after gg: hidden=${panel.hidden} display=${panel.display}`);
+
+    await key('g');
+    await waitState((st) => st.prefix === 'g', 2000, 'T46 second g prefix');
+    await key('Escape');
+    s = await waitState((st) => st.prefix === '' && st.mode === 'normal', 2000, 'T46 escape');
+    panel = await prefixPanelInfo();
+    assert(panel.hidden === true && panel.display === 'none',
+      `prefix panel after Escape: hidden=${panel.hidden} display=${panel.display}`);
+
+    await key('g');
+    await waitState((st) => st.prefix === 'g', 2000, 'T46 third g prefix');
+    await key('x');
+    s = await waitState((st) => st.prefix === '' && st.mode === 'normal', 2000, 'T46 invalid');
+    panel = await prefixPanelInfo();
+    assert(panel.hidden === true && panel.display === 'none',
+      `prefix panel after invalid key: hidden=${panel.hidden} display=${panel.display}`);
+  });
+
+  // ---------------------------------------------------------------- T47 z/char prefix menu
+  await step('T47 z/char prefix menu', async () => {
+    await boot();
+    await page.locator('#p-sent').click({ position: { x: 4, y: 10 } });
+    await waitState((s) => s.cursor.text.includes('Alpha one'), 3000, 'T47 click p-sent');
+
+    await key('z');
+    await waitState((s) => s.prefix === 'z', 2000, 'T47 z prefix');
+    let panel = await prefixPanelInfo();
+    assert(panel && panel.hidden === false && panel.display !== 'none',
+      `z prefix panel not visible: ${JSON.stringify(panel)}`);
+    for (const entry of ['zz', 'zt', 'zb']) {
+      assert(panel.text.includes(entry), `z prefix panel missing ${entry}: ${JSON.stringify(panel.text)}`);
+    }
+
+    await key('z');
+    let s = await waitState((st) => st.prefix === '' && st.lastAction === 'scroll', 3000, 'T47 zz');
+    panel = await prefixPanelInfo();
+    assert(panel.hidden === true && panel.display === 'none',
+      `z prefix panel after zz: hidden=${panel.hidden} display=${panel.display}`);
+    const yCenter = s.cursor.rect.y + s.cursor.rect.height / 2;
+    assert(near(yCenter, 360, 90), `zz cursor y=${yCenter}`);
+
+    await key('f');
+    s = await waitState((st) => st.prefix === 'f', 2000, 'T47 f prefix');
+    panel = await prefixPanelInfo();
+    assert(panel && panel.hidden === false && panel.display !== 'none' && panel.width > 0,
+      `f prefix panel not visible: ${JSON.stringify(panel)}`);
+    assert(/find|char/i.test(panel.text), `f prefix panel text ${JSON.stringify(panel.text)}`);
+
+    await key('Escape');
+    await waitState((st) => st.prefix === '' && st.mode === 'normal', 2000, 'T47 f escape');
+    panel = await prefixPanelInfo();
+    assert(panel.hidden === true && panel.display === 'none',
+      `f prefix panel after Escape: hidden=${panel.hidden} display=${panel.display}`);
   });
 
   await page.screenshot({ path: path.join(ART, '01-normal.png') });

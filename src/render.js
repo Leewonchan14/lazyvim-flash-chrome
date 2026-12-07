@@ -124,7 +124,55 @@
     .jump-title { margin-bottom: 4px; color: #ffb84d; font-weight: 700; }
     .jump-row { overflow: hidden; text-overflow: ellipsis; white-space: pre; }
     .jump-separator { margin-top: 3px; color: rgba(255,255,255,.48); }
+    .prefix-panel {
+      position: fixed;
+      right: 10px;
+      bottom: 42px;
+      z-index: 9;
+      box-sizing: border-box;
+      width: max-content;
+      max-width: min(260px, calc(100vw - 20px));
+      padding: 7px 9px;
+      border: 1px solid #ff9d00;
+      border-radius: 6px;
+      background: rgba(24,22,19,.94);
+      color: #fff;
+      font: 11px/1.45 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      pointer-events: none;
+      overflow: hidden;
+    }
+    .prefix-panel[hidden] { display: none !important; }
+    .prefix-title { margin-bottom: 3px; color: #ffb84d; font-weight: 700; }
+    .prefix-row { display: flex; gap: 9px; white-space: pre; }
+    .prefix-key { min-width: 2.1em; color: #ffb84d; }
+    .prefix-desc { color: rgba(255,255,255,.85); }
   `;
+
+  const PREFIX_MENUS = {
+    g: [
+      ['gg', 'first line / top'],
+      ['ge', 'previous word end'],
+      ['gE', 'previous WORD end'],
+      ['g_', 'first non-blank'],
+      ['gJ', 'jump list panel'],
+      ['gf', 'link hints (current tab)'],
+      ['gF', 'link hints (new tab)'],
+      ['gi', 'first input'],
+      ['gI', 'last input']
+    ],
+    z: [
+      ['zz', 'center'],
+      ['zt', 'top'],
+      ['zb', 'bottom']
+    ],
+    f: [['<char>', 'find character (forward)']],
+    F: [['<char>', 'find character (backward)']],
+    t: [['<char>', 'till character (forward)']],
+    T: [['<char>', 'till character (backward)']],
+    m: [['a-z', 'set mark']],
+    "'": [['a-z', 'jump to mark']],
+    '`': [['a-z', 'jump to mark']]
+  };
 
   function setRect(element, rect, width = rect.width, height = rect.height) {
     const left = rect.left + 'px';
@@ -155,6 +203,10 @@
     jumpPanel.id = 'jump-panel';
     jumpPanel.className = 'jump-panel';
     jumpPanel.hidden = true;
+    const prefixPanel = document.createElement('div');
+    prefixPanel.id = 'prefix-panel';
+    prefixPanel.className = 'prefix-panel';
+    prefixPanel.hidden = true;
     const flashInput = document.createElement('input');
     flashInput.id = 'flash-input';
     flashInput.type = 'text';
@@ -172,7 +224,7 @@
     toast.hidden = true;
     stateBadge.className = 'state-badge';
     stateBadge.setAttribute('aria-hidden', 'true');
-    layer.append(matches, selections, cursor, hints, pill, jumpPanel, flashInput);
+    layer.append(matches, selections, cursor, hints, pill, jumpPanel, prefixPanel, flashInput);
     shadow.append(style, layer, toast, stateBadge);
 
     const matchElements = [];
@@ -182,6 +234,7 @@
     let lastPill = '';
     let lastToast = '';
     let lastBadgeState = '';
+    let lastPrefix = null;
 
     function applyHintSize(value) {
       const parsed = Number(value);
@@ -314,12 +367,44 @@
       jumpPanel.replaceChildren(content);
     }
 
+    function updatePrefixPanel(prefix) {
+      const nextPrefix = prefix || '';
+      if (nextPrefix === lastPrefix) return;
+      lastPrefix = nextPrefix;
+      const rows = PREFIX_MENUS[nextPrefix];
+      if (!rows) {
+        prefixPanel.hidden = true;
+        prefixPanel.replaceChildren();
+        return;
+      }
+      const content = document.createDocumentFragment();
+      const title = document.createElement('div');
+      title.className = 'prefix-title';
+      title.textContent = nextPrefix;
+      content.append(title);
+      for (const [key, description] of rows) {
+        const row = document.createElement('div');
+        row.className = 'prefix-row';
+        const keyElement = document.createElement('span');
+        keyElement.className = 'prefix-key';
+        keyElement.textContent = key;
+        const descElement = document.createElement('span');
+        descElement.className = 'prefix-desc';
+        descElement.textContent = description;
+        row.append(keyElement, descElement);
+        content.append(row);
+      }
+      prefixPanel.replaceChildren(content);
+      prefixPanel.hidden = false;
+    }
+
     return {
       flashInput,
       render(data) {
         updateStateBadge(Boolean(data.enabled));
         const hidden = !data.enabled;
         if (layer.hidden !== hidden) layer.hidden = hidden;
+        updatePrefixPanel(hidden ? '' : data.prefix);
         if (hidden) return;
 
         updateCursor(data);

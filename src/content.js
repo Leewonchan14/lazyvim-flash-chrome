@@ -371,6 +371,7 @@
       helpOpen,
       hintSize,
       pending,
+      prefix: pendingPrefix,
       lastAction,
       index: { lines: indexer.lines.length, chars: indexer.chars.length, viewportOnly: true },
       cursor: {
@@ -449,7 +450,8 @@
       matchCount: renderCache.matchCount,
       linkCount: links ? links.items.length : 0,
       toastText,
-      jumpList: state.jumpList
+      jumpList: state.jumpList,
+      prefix: state.prefix
     });
   }
 
