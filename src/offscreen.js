@@ -47,25 +47,24 @@
   function visibleElement(element, cache) {
     let visible = cache.get(element);
     if (visible !== undefined) return visible;
-    visible = false;
+    let boxless = false;
     try {
       if (typeof element.checkVisibility === 'function') {
-        visible = element.checkVisibility({
+        boxless = element.checkVisibility({
           checkOpacity: true,
           checkVisibilityCSS: true,
           contentVisibilityAuto: true
-        }) !== false;
+        }) === false;
       } else {
         const style = getComputedStyle(element);
-        visible = style.display !== 'none' && style.visibility !== 'hidden';
+        boxless = style.display === 'none' || style.visibility === 'hidden';
       }
-      if (visible) {
+      if (!boxless) {
         const rect = element.getBoundingClientRect();
-        if (rect.width <= 0 || rect.height <= 0) {
-          // display:contents boxes have no rect but still render their text.
-          visible = getComputedStyle(element).display === 'contents';
-        }
+        if (rect.width <= 0 || rect.height <= 0) boxless = true;
       }
+      // display:contents boxes have no rect but still render their text.
+      visible = boxless ? getComputedStyle(element).display === 'contents' : true;
     } catch (_) {
       visible = false;
     }

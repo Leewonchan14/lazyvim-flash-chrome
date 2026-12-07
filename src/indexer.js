@@ -45,21 +45,35 @@
     };
   }
 
+  function displaysAsContents(element) {
+    try {
+      return getComputedStyle(element).display === 'contents';
+    } catch (_) {
+      return false;
+    }
+  }
+
   function isVisibleElement(element, bounds) {
     if (!(element instanceof Element)) return true;
     if (element.id === HOST_ID || element.closest('#' + HOST_ID)) return false;
     if (SKIP_TAGS.has(element.tagName)) return false;
+    let boxless = false;
     try {
       if (typeof element.checkVisibility === 'function' &&
           element.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) === false) {
-        return false;
+        boxless = true;
       }
     } catch (_) {
       // Older engines may reject the optional visibility flags.
     }
     const rect = element.getBoundingClientRect();
     if (element !== document.body && element !== document.documentElement &&
-        (rect.width <= 0 || rect.height <= 0)) return false;
+        (rect.width <= 0 || rect.height <= 0)) boxless = true;
+    if (boxless) {
+      // display: contents wrappers have no box of their own, but their children
+      // do; accept them so the walker can still reach the text inside.
+      return displaysAsContents(element);
+    }
     return intersects(rect, bounds);
   }
 

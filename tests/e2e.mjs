@@ -344,6 +344,28 @@ try {
     assert(s.cursor.text.includes('final'), `cursor line ${JSON.stringify(s.cursor.text)} lacks final`);
   });
 
+  // ------------------------------------------------- display:contents wrappers
+  await step('T8c flash reaches text inside display:contents wrappers', async () => {
+    await boot();
+    const box = await page.evaluate(() => {
+      const el = document.getElementById('contents-wrap');
+      const r = el.getBoundingClientRect();
+      return { w: r.width, h: r.height };
+    });
+    assert(box.w === 0 && box.h === 0, `display:contents wrapper has a box: ${JSON.stringify(box)}`);
+    await page.evaluate(() => document.getElementById('p-contents').scrollIntoView({ block: 'center' }));
+    await page.waitForTimeout(400); // scroll-triggered reindex
+    await key('s');
+    await waitState((s) => s.mode === 'flash', 2000, 'flash');
+    await page.keyboard.type('xylophone', { delay: 40 });
+    let s = await waitState((s) => s.flash && s.flash.query === 'xylophone', 3000, 'query xylophone');
+    assert(s.flash.matchCount === 1, `display:contents text not indexed: matchCount ${s.flash.matchCount}`);
+    assert(s.flash.hints.length === 1, `hints ${s.flash.hints.length}`);
+    await key(s.flash.hints[0].label);
+    s = await waitState((s) => s.mode === 'normal' && !s.flash, 3000, 'jump into contents wrapper');
+    assert(s.cursor.text.includes('xylophone'), `cursor line ${JSON.stringify(s.cursor.text)} lacks xylophone`);
+  });
+
   await step('T38 flash labels: hand-friendly whitelist ordered by match distance', async () => {
     const FLASH_LABELS = 'asdfghjklqwertyuiopzxcvbnmASDFGHJKLQWERTYUIOPZXCVBNM';
     await boot();
