@@ -6,7 +6,6 @@
   const MAX_COUNT = 999;
   const MAX_QUERY = 40;
   const MAX_JUMPS = 50;
-  const ENTRY_GUARD_MS = 400;
   const MODAL_FOCUS_GRACE_MS = 500;
   const JAMO_ONLY = /^[\u3131-\u318E]$/;
   const IME_KEYS = new Set(['HangulMode', 'Process', 'Alt', 'AltGraph']);
@@ -56,6 +55,7 @@
   let links = null;
   let sinkComposing = false;
   let cancelingIme = false;
+  let compositionStartedAt = 0;
   let pending = '';
   let pendingPrefix = '';
   let countDigits = '';
@@ -1531,6 +1531,8 @@
       composing: false,
       entryAt: performance.now(),
       entryCode: lastKeyCode,
+      entryKeyHeld: true,
+      entryComposition: false,
       offscreenScrolled: false,
       offscreenFound: 0,
       offscreenQuery: '',
@@ -1550,6 +1552,10 @@
       flashInput.focus();
     }
     writeState('flash-enter');
+    const entryAt = flash.entryAt;
+    window.setTimeout(() => {
+      if (flash && flash.entryAt === entryAt) flash.entryKeyHeld = false;
+    }, 600);
   }
 
   function startFlashFromShortcut() {
@@ -1595,7 +1601,11 @@
       }
     } finally {
       sinkComposing = false;
-      if (flash) flash.composing = false;
+      compositionStartedAt = 0;
+      if (flash) {
+        flash.composing = false;
+        flash.entryComposition = false;
+      }
       cancelingIme = false;
     }
   }
@@ -1797,8 +1807,26 @@
     return false;
   }
 
+  function entryCompositionActive() {
+    if (!flash) return false;
+    return (compositionStartedAt > 0 && compositionStartedAt < flash.entryAt) ||
+      Boolean(flash.entryComposition);
+  }
+
+  function clearEntryComposition() {
+    clearFlashInput();
+    flash.query = '';
+    resetOffscreenAttempt();
+    refreshFlash();
+    writeState('flash-type');
+  }
+
   function syncFlashQuery(event, fromCompositionEnd = false) {
     if (mode !== 'flash' || !flash) return;
+    if (entryCompositionActive()) {
+      clearEntryComposition();
+      return;
+    }
     const characters = Array.from(flashInput.value);
     if (characters.length > MAX_QUERY) {
       flashInput.value = characters.slice(0, MAX_QUERY).join('');
@@ -1810,20 +1838,9 @@
     }
     const next = Array.from(flashInput.value).slice(0, MAX_QUERY).join('');
     const previous = flash.query;
-    const inEntryGuard = performance.now() < flash.entryAt + ENTRY_GUARD_MS;
     flash.query = next;
     if (next !== previous) resetOffscreenAttempt();
     refreshFlash();
-    const guardClear = inEntryGuard && (next === '' || isLoneJamo(next));
-    const residueClear = fromCompositionEnd && isLoneJamo(next) && flash.results.matchCount === 0;
-    if (guardClear || residueClear) {
-      cancelImeComposition();
-      flash.query = '';
-      refreshFlash();
-      resetOffscreenAttempt();
-      writeState('flash-type');
-      return;
-    }
     if (!fromCompositionEnd && previous && !flash.query &&
         event?.inputType?.startsWith('delete')) {
       exitFlash('flash-exit');
@@ -1851,11 +1868,20 @@
       event.stopPropagation();
       return;
     }
+    compositionStartedAt = performance.now();
     sinkComposing = true;
     if (mode === 'flash' && flash) {
       flash.composing = true;
+      if (flash.entryKeyHeld) flash.entryComposition = true;
       writeState('flash-type');
     }
+  });
+  flashInput.addEventListener('compositionupdate', event => {
+    if (cancelingIme) {
+      event.stopPropagation();
+      return;
+    }
+    if (mode === 'flash' && flash) syncFlashQuery(event);
   });
   flashInput.addEventListener('compositionend', event => {
     if (cancelingIme) {
@@ -1866,9 +1892,12 @@
     if (mode === 'flash' && flash) {
       flash.composing = false;
       syncFlashQuery(event, true);
+      if (flash) flash.entryComposition = false;
+      compositionStartedAt = 0;
     } else {
       flashInput.value = '';
       if (flash) flash.composing = false;
+      compositionStartedAt = 0;
     }
     event.stopPropagation();
   });
@@ -1881,6 +1910,11 @@
     if (mode !== 'flash' || !flash || !flash.entryCode) return;
     if (event.code !== flash.entryCode) return;
     flash.entryCode = '';
+    flash.entryKeyHeld = false;
+    const entryAt = flash.entryAt;
+    window.setTimeout(() => {
+      if (flash && flash.entryAt === entryAt) flash.entryComposition = false;
+    }, 350);
     if (!isLoneJamo(flashInput.value)) return;
     flashInput.value = '';
     flash.query = '';

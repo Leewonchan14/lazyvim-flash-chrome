@@ -2450,14 +2450,14 @@ C('ime', 'IM-ENTRY-modal', 'entry while composing ㄴ inside modal keeps query e
   });
 const LONE_JAMO = ['ㄴ', 'ㄱ', 'ㅏ', 'ㅎ', 'ㅠ'];
 for (const jamo of LONE_JAMO) {
-  C('ime', `IM-LONE-${jamo}`, `lone jamo ${jamo} committed inside flash is discarded`, `boot; s; compose ${jamo}; commit`, async () => {
+  C('ime', `IM-LONE-${jamo}`, `lone jamo ${jamo} committed inside flash is kept`, `boot; s; compose ${jamo}; commit`, async () => {
     await boot(); await enterFlash();
     const cdp = await newCDPSession(page);
     await imeCompose(cdp, jamo);
     await imeCommit(cdp, jamo);
     await page.waitForTimeout(250);
     const s = await state();
-    eq(s.flash.query, '', 'jamo discarded');
+    eq(s.flash.query, jamo, 'jamo kept');
     eq(s.mode, 'flash', 'still flash');
     await cdp.detach();
     return { actual: `query=${JSON.stringify(s.flash.query)}` };
@@ -2950,18 +2950,18 @@ C('shadow', 'SH-open-no-pageerror', 'injecting an open shadow root produces no p
   return { actual: 'no page errors' };
 });
 // --- extra IME coverage ---
-C('ime', 'IM-LONE-more-1', 'lone jamo ㅁ is discarded from flash', 'boot; s; compose ㅁ; commit', async () => {
+C('ime', 'IM-LONE-more-1', 'lone jamo ㅁ is kept in flash', 'boot; s; compose ㅁ; commit', async () => {
   await boot(); await enterFlash();
   const cdp = await newCDPSession(page);
   await imeCompose(cdp, 'ㅁ'); await imeCommit(cdp, 'ㅁ');
-  const s = await state(); eq(s.flash.query, '', 'discarded'); await cdp.detach();
+  const s = await state(); eq(s.flash.query, 'ㅁ', 'kept'); await cdp.detach();
   return { actual: `query=${JSON.stringify(s.flash.query)}` };
 });
-C('ime', 'IM-LONE-more-2', 'lone jamo ㅇ is discarded from flash', 'boot; s; compose ㅇ; commit', async () => {
+C('ime', 'IM-LONE-more-2', 'lone jamo ㅇ is kept in flash', 'boot; s; compose ㅇ; commit', async () => {
   await boot(); await enterFlash();
   const cdp = await newCDPSession(page);
   await imeCompose(cdp, 'ㅇ'); await imeCommit(cdp, 'ㅇ');
-  const s = await state(); eq(s.flash.query, '', 'discarded'); await cdp.detach();
+  const s = await state(); eq(s.flash.query, 'ㅇ', 'kept'); await cdp.detach();
   return { actual: `query=${JSON.stringify(s.flash.query)}` };
 });
 C('ime', 'IM-KO-phrase', 'Korean phrase 플래시 점프 matches once', 'boot; click p-ko; s; compose/commit 플래시 점프', async () => {
