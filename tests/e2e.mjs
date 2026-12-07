@@ -1589,6 +1589,32 @@ try {
       `f prefix panel after Escape: hidden=${panel.hidden} display=${panel.display}`);
   });
 
+  // ---------------------------------------------------------------- T48 all remaining prefix menus
+  await step('T48 every remaining two-step prefix shows a menu', async () => {
+    await boot();
+    const cases = [
+      ['F', /find character/i],
+      ['t', /till character/i],
+      ['T', /till character/i],
+      ['m', /set mark/i],
+      ["'", /jump to mark/i],
+      ['`', /jump to mark/i],
+    ];
+    for (const [prefix, needle] of cases) {
+      await key(prefix);
+      await waitState((st) => st.prefix === prefix, 2000, `T48 ${prefix} prefix`);
+      const panel = await prefixPanelInfo();
+      assert(panel && panel.hidden === false && panel.display !== 'none' && panel.width > 0,
+        `${prefix} prefix panel not visible: ${JSON.stringify(panel)}`);
+      assert(needle.test(panel.text), `${prefix} prefix panel text ${JSON.stringify(panel.text)}`);
+      await key('Escape');
+      await waitState((st) => st.prefix === '' && st.mode === 'normal', 2000, `T48 ${prefix} escape`);
+      const hidden = await prefixPanelInfo();
+      assert(hidden.hidden === true && hidden.display === 'none',
+        `${prefix} prefix panel after Escape: hidden=${hidden.hidden} display=${hidden.display}`);
+    }
+  });
+
   await page.screenshot({ path: path.join(ART, '01-normal.png') });
 } finally {
   console.log('\n---- summary ----');

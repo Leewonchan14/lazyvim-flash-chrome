@@ -20,14 +20,40 @@ const tallBody = Array.from({ length: 180 }, (_, i) =>
 const TALL = `<!doctype html><meta charset="utf-8"><title>tall</title>
 <style>body{font:16px/1.5 monospace;margin:24px;max-width:760px}p{margin:6px 0}</style>
 <body>${tallBody}<p id="needle">below the fold zebraunicorn appears here</p></body>`;
+const DENSE_LINKS = Array.from({ length: 60 }, (_, i) =>
+  `<a class="dense" href="/dense-${i}">dense ${i}</a>`).join('');
 const LINKS = `<!doctype html><meta charset="utf-8"><title>links</title>
-<style>body{font:16px/1.6 monospace;margin:40px}button,input{font:inherit;margin:8px}</style>
+<style>body{font:16px/1.6 monospace;margin:40px 40px 40px 220px}button,input{font:inherit;margin:8px}
+.menu{position:fixed;left:8px;z-index:10}
+.menu button{display:block;width:160px;margin:2px 0}
+#menu-early{top:8px}#menu-late{top:96px}
+#dense{position:absolute;left:420px;top:340px;display:grid;grid-template-columns:repeat(10,80px);gap:4px;margin:0}
+#dense a{display:block;width:80px;height:20px;overflow:hidden;white-space:nowrap;
+  font-size:11px;line-height:20px;margin:0;padding:0}</style>
 <body><h1>links</h1><a id="target-link" href="${TARGET}">target link</a>
 <button id="button">plain button</button><input id="name" placeholder="Name field">
 <input id="bare">
 <input id="filled" value="Filled value" placeholder="Filled field">
 <textarea id="note" placeholder="Note field"></textarea>
-<button disabled>disabled button</button><a href="/hidden" style="display:none">hidden link</a></body>`;
+<button disabled>disabled button</button><a href="/hidden" style="display:none">hidden link</a>
+<div id="menu-early" class="menu" role="menu">
+<button role="menuitem" tabindex="-1">Suggest change</button>
+<button role="menuitem" tabindex="-1">Copy</button></div>
+<div id="dense">${DENSE_LINKS}</div>
+<div id="menu-late" class="menu" role="menu">
+<button role="menuitem" tabindex="-1">Select all</button>
+<button role="menuitem" tabindex="-1">Copy link</button></div>
+<script>
+window.__menuClicks = { suggest: 0, copy: 0, selectall: 0, copylink: 0 };
+const menuClickKeys = new Map([
+  ['Suggest change', 'suggest'], ['Copy', 'copy'],
+  ['Select all', 'selectall'], ['Copy link', 'copylink']
+]);
+document.querySelectorAll('#menu-early button, #menu-late button').forEach((button) => {
+  const key = menuClickKeys.get(button.textContent.trim());
+  button.addEventListener('click', () => { window.__menuClicks[key] += 1; });
+});
+</script></body>`;
 
 const results = [];
 let failed = 0;
@@ -288,6 +314,33 @@ try {
     }));
     assert(focused.id === 'note', `activeElement ${focused.id}`);
     assert(focused.placeholder === 'Note field', `#note activation restored ${focused.placeholder}`);
+  });
+
+  await step('T105-7 menu hints after the 52-candidate cap', async () => {
+    await boot('/links');
+    await key('g'); await key('f');
+    let s = await waitState((s) => s.mode === 'links', 3000, 'menu links');
+    assert(s.links.items.length <= 52, `item count ${s.links.items.length}`);
+    const texts = s.links.items.map((item) => item.text);
+    for (const text of ['Suggest change', 'Copy', 'Select all', 'Copy link']) {
+      const item = s.links.items.find((candidate) => candidate.text === text);
+      assert(item && item.label, `no label for ${text}: ${JSON.stringify(texts)}`);
+    }
+
+    const selectAll = s.links.items.find((item) => item.text === 'Select all');
+    await key(selectAll.label);
+    await waitState((s) => s.mode === 'normal' && !s.links, 3000, 'late menu activated');
+    let clicks = await page.evaluate(() => window.__menuClicks);
+    assert(clicks.selectall === 1, `Select all clicks ${JSON.stringify(clicks)}`);
+
+    await key('g'); await key('f');
+    s = await waitState((s) => s.mode === 'links', 3000, 'menu links again');
+    const suggest = s.links.items.find((item) => item.text === 'Suggest change');
+    assert(suggest && suggest.label, 'no label for Suggest change on re-entry');
+    await key(suggest.label);
+    await waitState((s) => s.mode === 'normal' && !s.links, 3000, 'early menu activated');
+    clicks = await page.evaluate(() => window.__menuClicks);
+    assert(clicks.suggest === 1, `Suggest change clicks ${JSON.stringify(clicks)}`);
   });
 
   await step('no page errors', async () => {

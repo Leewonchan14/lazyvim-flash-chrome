@@ -3,7 +3,9 @@
 
   const MAX_ITEMS = 52;
   const SKIP = 'lazyvim-flash-host, #lazyvim-flash-host, [aria-hidden="true" i]';
-  const EXTRA = 'area[href], [role="button"], [role="link"], [role="tab"], [role="checkbox"], [onclick]';
+  const EXTRA = 'area[href], button, summary, [role="button"], [role="link"], [role="tab"], ' +
+    '[role="checkbox"], [role="menuitem"], [role="menuitemcheckbox"], ' +
+    '[role="menuitemradio"], [role="option"], [role="switch"], [onclick]';
 
   const asRect = ({ x, y, left, top, right, bottom, width, height }) =>
     ({ x, y, left, top, right, bottom, width, height });
@@ -71,7 +73,7 @@
         if (candidateElements.has(parent)) hasInnerCandidate.add(parent);
       }
     }
-    return candidates.filter(item => !hasInnerCandidate.has(item.element)).slice(0, MAX_ITEMS);
+    return candidates.filter(item => !hasInnerCandidate.has(item.element));
   }
 
   root.Links = { MAX_ITEMS, collect };
