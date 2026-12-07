@@ -55,6 +55,12 @@ document.querySelectorAll('#menu-early button, #menu-late button').forEach((butt
 });
 </script></body>`;
 
+const LINKS_EXTRA = LINKS.replace('<body>',
+  '<body><a id="tab-anchor" href="/tab-anchor" tabindex="-1">tab anchor</a>' +
+  '<a id="contents-link" href="/contents" style="display:contents"><span>contents anchor</span></a>' +
+  '<a id="ghost-link" href="/ghost" style="position:fixed;left:100px;top:300px;width:100px;height:30px;opacity:0">ghost link</a>' +
+  '<a id="offscreen-link" href="/offscreen" style="position:fixed;left:-80px;top:300px;width:100px;height:30px">offscreen link</a>');
+
 const results = [];
 let failed = 0;
 async function step(name, fn) {
@@ -66,6 +72,7 @@ function assert(cond, msg) { if (!cond) throw new Error(msg); }
 const server = http.createServer((req, res) => {
   if (req.url === '/tall') { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); res.end(TALL); return; }
   if (req.url === '/links') { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); res.end(LINKS); return; }
+  if (req.url === '/links-extra') { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); res.end(LINKS_EXTRA); return; }
   if (req.url === TARGET) { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); res.end('<!doctype html><title>target</title><h1>target</h1>'); return; }
   if (req.url.startsWith('/fixture')) { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); res.end(fs.readFileSync(FIXTURE)); return; }
   res.writeHead(404); res.end('nope');
@@ -317,11 +324,17 @@ try {
   });
 
   await step('T105-7 menu hints after the 52-candidate cap', async () => {
-    await boot('/links');
+    await boot('/links-extra');
     await key('g'); await key('f');
     let s = await waitState((s) => s.mode === 'links', 3000, 'menu links');
     assert(s.links.items.length <= 52, `item count ${s.links.items.length}`);
     const texts = s.links.items.map((item) => item.text);
+    const tabAnchor = s.links.items.find((item) => item.text === 'tab anchor');
+    assert(tabAnchor && tabAnchor.label, `tabindex=-1 anchor missing: ${JSON.stringify(texts)}`);
+    const contentsAnchor = s.links.items.find((item) => item.text === 'contents anchor');
+    assert(contentsAnchor && contentsAnchor.label, `display:contents anchor missing: ${JSON.stringify(texts)}`);
+    assert(!s.links.items.some((item) => item.text === 'ghost link'), 'opacity:0 link was hinted');
+    assert(!s.links.items.some((item) => item.text === 'offscreen link'), 'off-screen link was hinted');
     for (const text of ['Suggest change', 'Copy', 'Select all', 'Copy link']) {
       const item = s.links.items.find((candidate) => candidate.text === text);
       assert(item && item.label, `no label for ${text}: ${JSON.stringify(texts)}`);
