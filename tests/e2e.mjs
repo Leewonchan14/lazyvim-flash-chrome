@@ -1418,6 +1418,70 @@ try {
     await page.bringToFront();
   });
 
+  // ---------------------------------------------------------------- T42 persistent state badge
+  await step('T42 persistent status badge stays visible ON and OFF', async () => {
+    await boot();
+    const readBadge = () => page.evaluate(() => {
+      const root = document.getElementById('lazyvim-flash-host').shadowRoot;
+      const badge = root.querySelector('.state-badge');
+      if (!badge) return null;
+      const layer = root.getElementById('layer');
+      const style = getComputedStyle(badge);
+      const rect = badge.getBoundingClientRect();
+      return {
+        text: badge.textContent,
+        state: badge.dataset.state,
+        outsideLayer: !layer.contains(badge),
+        layerHidden: layer.hidden,
+        display: style.display,
+        opacity: Number(style.opacity),
+        width: rect.width,
+        rightGap: window.innerWidth - rect.right,
+        bottomGap: window.innerHeight - rect.bottom
+      };
+    });
+
+    let badge = await readBadge();
+    assert(badge, 'state badge is missing');
+    assert(badge.outsideLayer, 'state badge is inside #layer');
+    assert(badge.text === 'LazyVim ON', `ON badge text ${JSON.stringify(badge.text)}`);
+    assert(badge.state === 'on', `ON badge data-state ${JSON.stringify(badge.state)}`);
+    assert(badge.display !== 'none' && badge.width > 0,
+      `ON badge is not visible: ${JSON.stringify(badge)}`);
+    assert(badge.opacity > 0.1 && badge.opacity < 0.7, `ON badge opacity ${badge.opacity}`);
+    assert(badge.rightGap >= 0 && badge.rightGap <= 30,
+      `ON badge right gap ${badge.rightGap}px from viewport edge`);
+    assert(badge.bottomGap >= 0 && badge.bottomGap <= 30,
+      `ON badge bottom gap ${badge.bottomGap}px from viewport edge`);
+
+    const popup = await openPopup();
+    const toggle = () => popup.evaluate(() => chrome.runtime.sendMessage({ type: 'vimflash:toggle' }));
+    const offResponse = await toggle();
+    assert(offResponse?.ok === true && offResponse.enabled === false,
+      `T42 toggle-off response ${JSON.stringify(offResponse)}`);
+    await page.bringToFront();
+    await waitState((s) => s.enabled === false, 4000, 'T42 disabled');
+    badge = await readBadge();
+    assert(badge.layerHidden === true, '#layer should be hidden while disabled');
+    assert(badge.text === 'LazyVim OFF', `OFF badge text ${JSON.stringify(badge.text)}`);
+    assert(badge.state === 'off', `OFF badge data-state ${JSON.stringify(badge.state)}`);
+    assert(badge.display !== 'none' && badge.width > 0,
+      `OFF badge is not visible: ${JSON.stringify(badge)}`);
+    assert(badge.opacity < 0.8, `OFF badge opacity ${badge.opacity}`);
+
+    const onResponse = await toggle();
+    assert(onResponse?.ok === true && onResponse.enabled === true,
+      `T42 toggle-on response ${JSON.stringify(onResponse)}`);
+    await page.bringToFront();
+    await waitState((s) => s.enabled === true, 4000, 'T42 enabled');
+    badge = await readBadge();
+    assert(badge.text === 'LazyVim ON', `badge after re-enable ${JSON.stringify(badge.text)}`);
+    assert(badge.state === 'on', `badge data-state after re-enable ${JSON.stringify(badge.state)}`);
+    assert(badge.layerHidden !== true, '#layer should be visible again');
+    await popup.close();
+    await page.bringToFront();
+  });
+
   await page.screenshot({ path: path.join(ART, '01-normal.png') });
 } finally {
   console.log('\n---- summary ----');

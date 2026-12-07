@@ -49,7 +49,7 @@ Chrome MV3 확장 프로그램으로, 일반 웹 페이지에서 Vim 방식으�
 
 ## ON/OFF 표시
 
-툴바 배지가 `ON`(초록) 또는 `OFF`(회색)으로 현재 상태를 항상 보여 줍니다. `Alt+Shift+L`(Mac `⌥⇧L`)로 토글하면 오버레이가 꺼져 있어도 페이지에 `LazyVim mode ON` / `LazyVim mode OFF` 토스트가 약 2.6초 표시됩니다. `Alt+F`(Mac `⌥F`)는 모드가 꺼져 있으면 켜고 바로 플래시 검색을 시작합니다.
+툴바 배지가 `ON`(초록) 또는 `OFF`(회색)으로 현재 상태를 항상 보여 줍니다. 페이지 오른쪽 아래에도 `LazyVim ON` / `LazyVim OFF` 상태 배지가 흐리게 남아 있어 오버레이가 꺼져 있어도 현재 상태를 확인할 수 있으며, 토글 순간의 토스트는 그대로 밝은 확인 표시입니다. `Alt+Shift+L`(Mac `⌥⇧L`)로 토글하면 오버레이가 꺼져 있어도 페이지에 `LazyVim mode ON` / `LazyVim mode OFF` 토스트가 약 2.6초 표시됩니다. `Alt+F`(Mac `⌥F`)는 모드가 꺼져 있으면 켜고 바로 플래시 검색을 시작합니다.
 
 ## 제한 사항
 
@@ -77,7 +77,7 @@ python3 scripts/build-release-zip.py . dist/lazyvim-flash-chrome.zip --top lazyv
 ```sh
 cd tests
 npm install
-npm test                # 46 E2E checks
+npm test                # 47 E2E checks
 npm run test:features   # 6 offscreen/link/help/options checks
 npm run test:matrix     # 591-case matrix
 ```

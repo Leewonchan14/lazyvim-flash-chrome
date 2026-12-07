@@ -98,6 +98,28 @@
       pointer-events: none;
       overflow: hidden;
     }
+    .state-badge {
+      position: fixed;
+      right: 10px;
+      bottom: 10px;
+      z-index: 8;
+      box-sizing: border-box;
+      padding: 3px 7px;
+      border: 1px solid rgba(255,255,255,.18);
+      border-radius: 999px;
+      background: rgba(24,22,19,.55);
+      color: rgba(255,255,255,.55);
+      font: 10px/1.35 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      white-space: nowrap;
+      pointer-events: none;
+      opacity: .55;
+      transition: opacity .25s ease, border-color .25s ease;
+    }
+    .state-badge[data-state="on"] {
+      border-color: rgba(255,157,0,.38);
+      color: rgba(255,184,77,.72);
+      opacity: .38;
+    }
     .jump-panel[hidden] { display: none !important; }
     .jump-title { margin-bottom: 4px; color: #ffb84d; font-weight: 700; }
     .jump-row { overflow: hidden; text-overflow: ellipsis; white-space: pre; }
@@ -128,6 +150,7 @@
     const hints = document.createElement('div');
     const pill = document.createElement('div');
     const toast = document.createElement('div');
+    const stateBadge = document.createElement('div');
     const jumpPanel = document.createElement('div');
     jumpPanel.id = 'jump-panel';
     jumpPanel.className = 'jump-panel';
@@ -147,8 +170,10 @@
     pill.className = 'pill';
     toast.className = 'toast';
     toast.hidden = true;
+    stateBadge.className = 'state-badge';
+    stateBadge.setAttribute('aria-hidden', 'true');
     layer.append(matches, selections, cursor, hints, pill, jumpPanel, flashInput);
-    shadow.append(style, layer, toast);
+    shadow.append(style, layer, toast, stateBadge);
 
     const matchElements = [];
     const selectionElements = [];
@@ -156,6 +181,7 @@
     let hintSize = 16;
     let lastPill = '';
     let lastToast = '';
+    let lastBadgeState = '';
 
     function applyHintSize(value) {
       const parsed = Number(value);
@@ -227,6 +253,14 @@
       if (cursor.style.opacity !== opacity) cursor.style.opacity = opacity;
     }
 
+    function updateStateBadge(enabled) {
+      const nextState = enabled ? 'on' : 'off';
+      if (nextState === lastBadgeState) return;
+      lastBadgeState = nextState;
+      stateBadge.textContent = enabled ? 'LazyVim ON' : 'LazyVim OFF';
+      stateBadge.dataset.state = nextState;
+    }
+
     function updateToast(text) {
       const nextToast = text || '';
       if (nextToast === lastToast) return;
@@ -279,6 +313,7 @@
     return {
       flashInput,
       render(data) {
+        updateStateBadge(Boolean(data.enabled));
         const hidden = !data.enabled;
         if (layer.hidden !== hidden) layer.hidden = hidden;
         if (hidden) return;
