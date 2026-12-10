@@ -35,7 +35,7 @@ Chrome MV3 확장 프로그램으로, 일반 웹 페이지에서 Vim 방식으�
 | `ma` · `'a` · `` `a `` | 마크 설정 및 이동 |
 | `Ctrl+o` / `Ctrl+i` · `gJ` | 점프 이동; 목록 패널을 표시/고정합니다. |
 | `v` / `V` / `o` / `y` / `Y` | 문자/줄 비주얼 선택, 앵커 교환, 복사 |
-| `s` 또는 `/` · 검색어 · 힌트 문자 | 플래시 점프; 한글 IME 조합 입력 지원. 화면에 없으면 가장 가까운 화면 밖 매치로 스크롤 |
+| `s` 또는 `/` · 검색어 · 힌트 문자 | 플래시 점프; 한글 IME 조합 입력, 두벌식 자모(`gks→한`), 초성(`gr→한글`) 지원. 화면에 없으면 가장 가까운 화면 밖 매치로 스크롤 |
 | `g f` / `g F` | 링크·버튼·입력 힌트; 현재 탭 / 새 탭에서 열기. 빈 텍스트 필드는 힌트를 placeholder로 표시합니다. `Esc` 취소 |
 | `?` | 현재 모드와 전체 키맵 도움말; `Esc` 또는 `?`로 닫기, Options 열기 |
 | `Alt+Shift+L` (Mac `⌥⇧L`) | LazyVim 모드 전체 켜기/끄기 — 팝업 스위치와 동기화, `chrome://extensions/shortcuts`에서 변경 |
@@ -46,6 +46,24 @@ Chrome MV3 확장 프로그램으로, 일반 웹 페이지에서 Vim 방식으�
 | 방향키 · `Home` / `End` · `Backspace` · `Space` | Vim 이동 및 페이지 스크롤 |
 
 일반 모드 커서는 페이지 텍스트에서 마우스로 클릭해 이동할 수도 있습니다. `Enter`는 일반/비주얼 모드에서 커서 위치를 클릭하고, `gi` / `gI`는 첫/마지막 입력 요소에 포커스를 둡니다. Escape로 입력 요소에서 빠져나오면 IME 싱크로 돌아갑니다. 입력 필드나 편집 가능한 영역에 포커스가 있으면 키 입력을 가로채지 않습니다. **사이트·브라우저 단축키(`Cmd/Ctrl+K`, `Ctrl+Shift+P`, `Alt+K` 등)는 IME 싱크가 포커스여도 페이지로 전달됩니다.** 확장이 의도적으로 소유한 `Ctrl+d/u/f/b/e/y/o/i`만 가로챕니다. 한/영 입력기는 플래시 외부에서도 확장 프로그램이 활성화된 동안 동작합니다. 모달(`dialog`/`aria-modal`) 안에서도 커서·플래시가 동작하며, 모달이 열리면 포커스가 IME 싱크로 이동합니다. 한글 모드에서 `s`로 진입할 때 조합 중이던 자모(`ㄴ` 등)는 버려집니다. 플래시 힌트 라벨은 flash.nvim 기본의 **손에 잘 맞는 홈로우 우선** 순서(`asdfghjklqwertyuiopzxcvbnm` + 대문자)를 쓰고, **단어 시작 앵커가 아니라 실제 매치 위치에서 커서까지의 거리순**으로 배정됩니다. 검색어를 이어붙일 수 있는 문자는 라벨에서 제외됩니다. `?` 도움말은 현재 모드를 보여 주고, `g f`/`g F` 링크 힌트와 Options를 안내합니다.
+
+## 한글 검색
+
+플래시 검색은 한글을 두벌식 키 열과 초성으로도 매치합니다.
+
+| 입력 | 매치 |
+|---|---|
+| `gks` | `한` |
+| `gksrmf` | `한글` |
+| `gr` | `한글` (초성 ㅎ+ㄱ) |
+| `grd` | `한국어` |
+| `r` | `가`, `값` (ㄱ) |
+| `q` | `밥` (ㅂ) |
+
+- 조합된 한글(`한글`)은 literal 검색으로 그대로 동작하고, 같은 글자를 자모 키 열로도 매치합니다.
+- `g` 다음에 이어질 수 있는 `k`(전체 키)와 `r`(초성)은 라벨에서 제외되어, `g → gk → gks`와 `g → gr` 확장이 라벨 점프에 먹히지 않습니다.
+- 라틴 검색어가 화면에서 literal로 매치되면 자모 매칭을 꺼, 기존 라틴 flash 결과와 라벨이 바뀌지 않습니다.
+- `ㅎㄱ`처럼 호환 자모로 입력해도 초성 키 열로 정규화됩니다.
 
 ## ON/OFF 표시
 
@@ -78,11 +96,11 @@ python3 scripts/build-release-zip.py . dist/lazyvim-flash-chrome.zip --top lazyv
 cd tests
 npm install
 npm test                # 53 E2E checks
-npm run test:features   # 8 offscreen/link/help/options checks
-npm run test:matrix     # 591-case matrix
+npm run test:features   # 15 offscreen/link/help/options/Korean checks
+npm run test:matrix     # 595-case matrix
 ```
 
 - 픽스처: `tests/fixture.html` · 스크린샷: `tests/artifacts/` · 다른 Chromium 경로는 `CHROME_PATH=`로 지정.
-- **591-case matrix**: shortcuts 141, motions 188, flash 136, scroll 31, modal 19, input 16, shadow/iframe 7, IME 53 — 전부 통과. 결과 `tests/artifacts/matrix-results.json`.
+- **595-case matrix**: shortcuts 141, motions 188, flash 136, scroll 31, modal 19, input 16, shadow/iframe 7, IME 57 — 전부 통과. 결과 `tests/artifacts/matrix-results.json`.
 - 디버그 상태: `<lazyvim-flash-host data-vimflash-state="…">`가 모드·커서·플래시 힌트·선택 영역을 JSON으로 노출합니다.
 - 한/영 실기 테스트: [`docs/ime-testing.md`](docs/ime-testing.md) — 수동 체크리스트, Windows PowerShell(`VK_HANGUL`), Linux IBus, CDP 조합 매트릭스.
