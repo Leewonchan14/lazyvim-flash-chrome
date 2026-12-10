@@ -3093,6 +3093,50 @@ C('ime', 'IM-SINK-after-jump', 'sink stays focused after a Korean flash jump', '
   return { actual: 'sink focused' };
 });
 
+C('ime', 'IM-KO-JAMO-gks', 'ASCII gks matches 한 once and the hint text is 한',
+  'boot; click p-ko; s; type gks', async () => {
+    await pkoFlashReady();
+    await typeFlash('gks', true);
+    const s = await waitState((s) => s.flash?.query === 'gks', 3000, 'gks');
+    eq(s.flash.matchCount, 1, 'one match');
+    eq(s.flash.hints.length, 1, 'one hint');
+    eq(s.flash.hints[0].text, '한', 'hint text');
+    return { actual: `matches=${s.flash.matchCount} text=${JSON.stringify(s.flash.hints[0].text)}` };
+  });
+C('ime', 'IM-KO-JAMO-gksrmf', 'ASCII gksrmf matches 한글 once and the hint text is 한글',
+  'boot; click p-ko; s; type gksrmf', async () => {
+    await pkoFlashReady();
+    await typeFlash('gksrmf', true);
+    const s = await waitState((s) => s.flash?.query === 'gksrmf', 3000, 'gksrmf');
+    eq(s.flash.matchCount, 1, 'one match');
+    eq(s.flash.hints.length, 1, 'one hint');
+    eq(s.flash.hints[0].text, '한글', 'hint text');
+    return { actual: `matches=${s.flash.matchCount} text=${JSON.stringify(s.flash.hints[0].text)}` };
+  });
+C('ime', 'IM-KO-CHO-gr', 'ASCII gr matches 한글 once through 초성',
+  'boot; click p-ko; s; type gr', async () => {
+    await pkoFlashReady();
+    await typeFlash('gr', true);
+    const s = await waitState((s) => s.flash?.query === 'gr', 3000, 'gr');
+    eq(s.flash.matchCount, 1, 'one match');
+    eq(s.flash.hints.length, 1, 'one hint');
+    eq(s.flash.hints[0].text, '한글', 'hint text');
+    return { actual: `matches=${s.flash.matchCount} text=${JSON.stringify(s.flash.hints[0].text)}` };
+  });
+C('ime', 'IM-KO-CHO-g-reserve', 'after ASCII g the r label is reserved, so r extends the query to gr',
+  'boot; click p-ko; s; type g; check labels; type r', async () => {
+    await pkoFlashReady();
+    await typeFlash('g', true);
+    let s = await waitState((s) => s.flash?.query === 'g', 3000, 'g');
+    const labels = s.flash.hints.map((hint) => hint.label);
+    ok(!labels.includes('r'), 'r is not a hint label', labels.join(''));
+    ok(!labels.includes('k'), 'k is not a hint label', labels.join(''));
+    await kb('r');
+    s = await waitState((s) => s.flash?.query === 'gr', 3000, 'gr typed');
+    eq(s.flash.query, 'gr', 'query extended');
+    return { actual: `labels=${labels.join('')} query=${JSON.stringify(s.flash.query)}` };
+  });
+
 // ================================================================ RUNNER
 const startedAt = new Date().toISOString();
 const runStart = Date.now();

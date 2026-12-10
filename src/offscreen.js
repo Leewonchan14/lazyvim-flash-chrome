@@ -109,11 +109,16 @@
     const caseSensitive = hasUpperLatin(query);
     const needle = caseSensitive ? query : foldLatin(query);
     if (!needle) return null;
+    const hangul = root.Hangul;
+    const hangulQuery = Boolean(hangul && hangul.hasHangul(query));
+    const wantHangul = Boolean(hangul && !caseSensitive);
     const anchor = anchorCenter(anchorRect);
     const visibility = new Map();
     const range = document.createRange();
-    let best = null;
-    let bestDistance = Infinity;
+    let bestLiteral = null;
+    let literalDistance = Infinity;
+    let bestExtra = null;
+    let extraDistance = Infinity;
     let walked = 0;
     let measured = 0;
 
@@ -135,6 +140,7 @@
           if (measured + text.length > MAX_CHARS) break;
           measured += text.length;
           const haystack = caseSensitive ? { value: text } : foldedText(text);
+          const literalStarts = new Set();
           let from = 0;
           for (;;) {
             const index = haystack.value.indexOf(needle, from);
@@ -144,14 +150,33 @@
             const end = caseSensitive
               ? index + query.length
               : haystack.ends[index + needle.length - 1];
+            literalStarts.add(start);
             const rect = rangeRect(range, node, start, end);
             if (rect && !inViewport(rect)) {
               const dx = rect.left + rect.width / 2 - anchor.x;
               const dy = rect.top + rect.height / 2 - anchor.y;
               const distance = dx * dx + dy * dy;
-              if (distance < bestDistance) {
-                bestDistance = distance;
-                best = { node, start, end, rect, element };
+              if (distance < literalDistance) {
+                literalDistance = distance;
+                bestLiteral = { node, start, end, rect, element };
+              }
+            }
+          }
+          if (wantHangul && hangul.hasHangul(text)) {
+            const jamoHits = hangul.jamoMatches(text, query);
+            const chosungHits = hangul.chosungMatches(text, query);
+            for (const hits of [jamoHits, chosungHits]) {
+              for (const hit of hits) {
+                if (literalStarts.has(hit.start)) continue;
+                const rect = rangeRect(range, node, hit.start, hit.end);
+                if (!rect || inViewport(rect)) continue;
+                const dx = rect.left + rect.width / 2 - anchor.x;
+                const dy = rect.top + rect.height / 2 - anchor.y;
+                const distance = dx * dx + dy * dy;
+                if (distance < extraDistance) {
+                  extraDistance = distance;
+                  bestExtra = { node, start: hit.start, end: hit.end, rect, element };
+                }
               }
             }
           }
@@ -159,7 +184,9 @@
       }
       node = walker.nextNode();
     }
-    return best;
+    if (bestExtra && !bestLiteral) return bestExtra;
+    if (bestExtra && hangulQuery && extraDistance < literalDistance) return bestExtra;
+    return bestLiteral;
   }
 
   root.Offscreen = { findNearest };

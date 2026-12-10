@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "LazyVim Flash",
-  "version": "1.1.6",
+  "version": "1.2.0",
   "description": "Vim-style keyboard navigation and flash hints for web pages.",
   "permissions": ["storage"],
   "icons": {
@@ -25,6 +25,7 @@
       "js": [
         "src/render.js",
         "src/indexer.js",
+        "src/hangul.js",
         "src/cursor.js",
         "src/visual.js",
         "src/flash.js",

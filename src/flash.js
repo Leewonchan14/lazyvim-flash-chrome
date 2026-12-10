@@ -60,6 +60,44 @@
       rect.bottom >= bounds.top && rect.top <= bounds.bottom;
   }
 
+  function anchorFor(index, info, segments, start, fallbackChar) {
+    let anchorPosition = segmentIndexAt(segments, start);
+    if (anchorPosition < 0) return null;
+    if (WORD_CHARACTER.test(segments[anchorPosition].text)) {
+      while (anchorPosition > 0 && WORD_CHARACTER.test(segments[anchorPosition - 1].text)) {
+        anchorPosition -= 1;
+      }
+    }
+    const anchorSegment = segments[anchorPosition];
+    const anchorEnd = segments[anchorPosition + 1]?.start ?? info.text.length;
+    const anchorRect = index.getRangeRect(info.node, anchorSegment.start, anchorEnd);
+    if (!anchorRect) return null;
+    const indexedAnchor = index.charAtOffset(info.node, anchorSegment.start);
+    const anchorChar = indexedAnchor?.start === anchorSegment.start ? indexedAnchor : {
+      ...fallbackChar,
+      start: anchorSegment.start,
+      end: anchorEnd,
+      text: anchorSegment.text,
+      rect: anchorRect
+    };
+    return { anchorSegment, anchorRect, anchorChar };
+  }
+
+  function addHintCandidate(byNode, list, info, item, anchorSegment) {
+    let nodeAnchors = byNode.get(info.node);
+    if (!nodeAnchors) {
+      nodeAnchors = new Map();
+      byNode.set(info.node, nodeAnchors);
+    }
+    const position = nodeAnchors.get(anchorSegment.start);
+    if (position === undefined) {
+      nodeAnchors.set(anchorSegment.start, list.length);
+      list.push(item);
+    } else if (item.distance < list[position].distance) {
+      list[position] = item;
+    }
+  }
+
   function match(index, query, anchorAbs, includeOffscreen = false) {
     if (!query) return { matches: [], hints: [], matchCount: 0 };
     const caseSensitive = Array.from(query).some(character => character !== foldLatin(character));
@@ -105,25 +143,8 @@
         }
         if (!rects.length) continue;
 
-        let anchorPosition = segmentIndexAt(folded.segments, start);
-        if (anchorPosition < 0) continue;
-        if (WORD_CHARACTER.test(folded.segments[anchorPosition].text)) {
-          while (anchorPosition > 0 && WORD_CHARACTER.test(folded.segments[anchorPosition - 1].text)) {
-            anchorPosition -= 1;
-          }
-        }
-        const anchorSegment = folded.segments[anchorPosition];
-        const anchorEnd = folded.segments[anchorPosition + 1]?.start ?? info.text.length;
-        const anchorRect = index.getRangeRect(info.node, anchorSegment.start, anchorEnd);
-        if (!anchorRect) continue;
-        const indexedAnchor = index.charAtOffset(info.node, anchorSegment.start);
-        const anchorChar = indexedAnchor?.start === anchorSegment.start ? indexedAnchor : {
-          ...character,
-          start: anchorSegment.start,
-          end: anchorEnd,
-          text: anchorSegment.text,
-          rect: anchorRect
-        };
+        const anchor = anchorFor(index, info, folded.segments, start, character);
+        if (!anchor) continue;
 
         const continuation = info.text[end];
         if (continuation !== undefined) {
@@ -131,26 +152,66 @@
         }
         const item = {
           char: character,
-          anchorChar,
-          anchorDistance: Math.abs(anchorChar.absIndex - anchorAbs),
+          anchorChar: anchor.anchorChar,
+          anchorDistance: Math.abs(anchor.anchorChar.absIndex - anchorAbs),
           text: info.text.slice(start, end),
-          targetRect: asRect(anchorRect),
+          targetRect: asRect(anchor.anchorRect),
           rects,
           distance: Math.abs(character.absIndex - anchorAbs)
         };
         matches.push(item);
+        addHintCandidate(hintCandidatesByNode, hintCandidates, info, item, anchor.anchorSegment);
+      }
+    }
 
-        let nodeAnchors = hintCandidatesByNode.get(info.node);
-        if (!nodeAnchors) {
-          nodeAnchors = new Map();
-          hintCandidatesByNode.set(info.node, nodeAnchors);
-        }
-        const candidatePosition = nodeAnchors.get(anchorSegment.start);
-        if (candidatePosition === undefined) {
-          nodeAnchors.set(anchorSegment.start, hintCandidates.length);
-          hintCandidates.push(item);
-        } else if (item.distance < hintCandidates[candidatePosition].distance) {
-          hintCandidates[candidatePosition] = item;
+    const hangul = root.Hangul;
+    const wantHangul = hangul && (hangul.hasHangul(query) || (!caseSensitive && !matches.length));
+    if (wantHangul) {
+      const seenStarts = new Set(matches.map(item => item.char.absIndex));
+      for (const info of index.nodes) {
+        if (!info.node.isConnected || info.node.nodeValue.slice(0, info.endOffset) !== info.text) continue;
+        if (!hangul.hasHangul(info.text)) continue;
+        const jamoHits = hangul.jamoMatches(info.text, query);
+        const chosungHits = hangul.chosungMatches(info.text, query);
+        if (!jamoHits.length && !chosungHits.length) continue;
+        const segments = root.Indexer.graphemes(info.text);
+        for (const hits of [jamoHits, chosungHits]) {
+          for (const hit of hits) {
+            const character = index.charAtOffset(info.node, hit.start);
+            if (!character || character.start !== hit.start) continue;
+            const matchTarget = index.getRangeRect(info.node, character.start, character.end);
+            if (!matchTarget || (!includeOffscreen && !inBounds(matchTarget, bounds))) continue;
+            if (hit.nextKey !== undefined) {
+              continuations.add(caseSensitive ? hit.nextKey : foldLatin(hit.nextKey));
+            }
+            if (seenStarts.has(character.absIndex)) continue;
+
+            let rects = [];
+            try {
+              range.setStart(info.node, hit.start);
+              range.setEnd(info.node, hit.end);
+              rects = Array.from(range.getClientRects(), asRect)
+                .filter(rect => includeOffscreen || inBounds(rect, bounds));
+            } catch (_) {
+              continue;
+            }
+            if (!rects.length) continue;
+
+            const anchor = anchorFor(index, info, segments, hit.start, character);
+            if (!anchor) continue;
+            seenStarts.add(character.absIndex);
+            const item = {
+              char: character,
+              anchorChar: anchor.anchorChar,
+              anchorDistance: Math.abs(anchor.anchorChar.absIndex - anchorAbs),
+              text: info.text.slice(hit.start, hit.end),
+              targetRect: asRect(anchor.anchorRect),
+              rects,
+              distance: Math.abs(character.absIndex - anchorAbs)
+            };
+            matches.push(item);
+            addHintCandidate(hintCandidatesByNode, hintCandidates, info, item, anchor.anchorSegment);
+          }
         }
       }
     }
