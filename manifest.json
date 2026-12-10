@@ -25,6 +25,7 @@
       "js": [
         "src/render.js",
         "src/indexer.js",
+        "src/hangul.js",
         "src/cursor.js",
         "src/visual.js",
         "src/flash.js",
