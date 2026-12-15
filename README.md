@@ -98,6 +98,7 @@ npm install
 npm test                # 53 E2E checks
 npm run test:features   # 15 offscreen/link/help/options/Korean checks
 npm run test:matrix     # 595-case matrix
+npm run test:perf       # heavy-page indexer perf gate (long tasks on 28k-char / truncate fixtures)
 ```
 
 - 픽스처: `tests/fixture.html` · 스크린샷: `tests/artifacts/` · 다른 Chromium 경로는 `CHROME_PATH=`로 지정.
