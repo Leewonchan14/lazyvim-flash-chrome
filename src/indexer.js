@@ -7,6 +7,10 @@
   ]);
   const MAX_CHARS = 20000;
   const C0_CONTROL = /[\u0000-\u001F\u007F]/;
+  const MIN_REBUILD_DELAY = 120;
+  const MAX_REBUILD_DELAY = 3000;
+  const SEARCH_PADDING = 1;
+  const SMALL_NODE_GRAPHEMES = 16;
 
   let sharedSegmenter = null;
 
@@ -102,6 +106,49 @@
   }
 
 
+  function translateRect(rect, dx, dy) {
+    return {
+      x: rect.x + dx,
+      y: rect.y + dy,
+      left: rect.left + dx,
+      top: rect.top + dy,
+      right: rect.right + dx,
+      bottom: rect.bottom + dy,
+      width: rect.width,
+      height: rect.height
+    };
+  }
+
+  function translateBounds(bounds, dx, dy) {
+    return {
+      left: bounds.left + dx,
+      top: bounds.top + dy,
+      right: bounds.right + dx,
+      bottom: bounds.bottom + dy
+    };
+  }
+
+  function sameDocBox(a, b) {
+    return Boolean(a && b) &&
+      Math.abs(a.left - b.left) < 0.01 &&
+      Math.abs(a.top - b.top) < 0.01 &&
+      Math.abs(a.right - b.right) < 0.01 &&
+      Math.abs(a.bottom - b.bottom) < 0.01;
+  }
+
+  function graphemeParts(text) {
+    const parts = graphemes(text);
+    for (let i = 0; i < parts.length; i += 1) {
+      parts[i].end = i + 1 < parts.length ? parts[i + 1].start : text.length;
+    }
+    return parts;
+  }
+
+  function nowMs() {
+    return typeof performance !== 'undefined' && typeof performance.now === 'function'
+      ? performance.now() : Date.now();
+  }
+
   function lineHeightFor(node, cache) {
     const element = node.parentElement;
     if (!element) return 16;
@@ -166,8 +213,26 @@
       this.timer = 0;
       this.frame = 0;
       this.observer = null;
+      this.charCache = new WeakMap();
+      this.pending = false;
+      this.lastRebuildMs = 0;
+      this.lastRebuildEnd = 0;
       this.onScroll = () => this.schedule();
       this.onResize = () => this.schedule();
+      this.onVisibility = () => {
+        if (document.hidden) {
+          if (this.timer) {
+            clearTimeout(this.timer);
+            this.timer = 0;
+          }
+          if (this.frame) {
+            cancelAnimationFrame(this.frame);
+            this.frame = 0;
+          }
+          return;
+        }
+        if (this.pending) this.schedule();
+      };
     }
 
     observeRoot() {
@@ -192,6 +257,7 @@
       window.addEventListener('resize', this.onResize, { passive: true });
       this.observeRoot();
       window.addEventListener('load', this.onResize, { once: true });
+      document.addEventListener('visibilitychange', this.onVisibility);
       try {
         document.fonts?.ready?.then(() => this.schedule()).catch(() => {});
       } catch (_) {
@@ -203,25 +269,40 @@
       this.enabled = enabled;
       if (enabled) this.schedule();
       else {
+        this.pending = false;
         clearTimeout(this.timer);
+        this.timer = 0;
         cancelAnimationFrame(this.frame);
+        this.frame = 0;
       }
     }
 
     schedule() {
       if (!this.enabled) return;
-      clearTimeout(this.timer);
+      this.pending = true;
+      if (document.hidden) return;
+      if (this.timer || this.frame) return;
+      const delay = Math.min(MAX_REBUILD_DELAY,
+        Math.max(MIN_REBUILD_DELAY, 2 * this.lastRebuildMs));
+      const sinceLast = this.lastRebuildEnd ? nowMs() - this.lastRebuildEnd : Infinity;
+      const wait = Number.isFinite(sinceLast) && sinceLast < delay
+        ? Math.max(0, delay - sinceLast) : delay;
       this.timer = window.setTimeout(() => {
+        this.timer = 0;
+        if (!this.enabled || document.hidden) return;
         this.frame = requestAnimationFrame(() => {
           this.frame = 0;
-          if (this.enabled) this.rebuild();
+          if (!this.enabled || document.hidden) return;
+          this.pending = false;
+          this.rebuild();
         });
-      }, 120);
+      }, wait);
     }
 
     rebuild() {
       const rootElement = this.root || document.body;
       if (!this.enabled || !rootElement) return;
+      const startedAt = nowMs();
       const bounds = viewportBounds(0.25, 0.25);
       const viewport = {
         left: 0,
@@ -229,6 +310,9 @@
         right: Math.max(1, window.innerWidth),
         bottom: Math.max(1, window.innerHeight)
       };
+      const scrollX = window.scrollX || window.pageXOffset || 0;
+      const scrollY = window.scrollY || window.pageYOffset || 0;
+      const docBounds = translateBounds(bounds, scrollX, scrollY);
       const clipCache = new WeakMap();
       const clipStyles = new WeakMap();
       const clipRectFor = element => {
@@ -249,6 +333,7 @@
         clipCache.set(element, rect);
         return rect;
       };
+      const charCache = this.charCache;
       const rawChars = [];
       const nodes = [];
       const nodeLookup = new WeakMap();
@@ -276,23 +361,150 @@
           if (capped) break;
           if (node.nodeType !== Node.TEXT_NODE) continue;
           const text = node.nodeValue;
-          const available = MAX_CHARS - measured;
-          const parts = graphemes(text, available + 1);
-          const partCount = Math.min(available, parts.length);
-          const clip = clipRectFor(node.parentElement);
+          if (!text) continue;
+          const wholeRect = rangeRectWith(measurementRange, node, 0, text.length);
+          if (!wholeRect || !intersects(wholeRect, bounds)) continue;
+          const clipViewport = clipRectFor(node.parentElement);
+          if (!intersects(wholeRect, clipViewport)) continue;
+          const docClip = translateBounds(clipViewport, scrollX, scrollY);
+          const wholeDocRect = translateRect(wholeRect, scrollX, scrollY);
+          let entry = charCache.get(node);
+          if (!entry || entry.text !== text || !sameDocBox(entry.box, wholeDocRect)) {
+            const parts = entry && entry.text === text ? entry.parts : graphemeParts(text);
+            entry = { text, box: wholeDocRect, parts, rects: new Map() };
+            charCache.set(node, entry);
+          }
+          const parts = entry.parts;
+          const partCount = parts.length;
+          if (!partCount) continue;
+          const vTopDoc = Math.max(bounds.top, clipViewport.top) + scrollY;
+          const vBottomDoc = Math.min(bounds.bottom, clipViewport.bottom) + scrollY;
+          if (vTopDoc > vBottomDoc) continue;
+          const xMinDoc = Math.max(docBounds.left, docClip.left);
+          const xMaxDoc = Math.min(docBounds.right, docClip.right);
+          if (xMinDoc > xMaxDoc) continue;
+          const fullyInVertical = wholeDocRect.top >= vTopDoc - SEARCH_PADDING &&
+            wholeDocRect.bottom <= vBottomDoc + SEARCH_PADDING;
+          const fullyInHorizontal = wholeDocRect.left >= xMinDoc - SEARCH_PADDING &&
+            wholeDocRect.right <= xMaxDoc + SEARCH_PADDING;
+          const longNode = partCount > SMALL_NODE_GRAPHEMES;
+          const singleLine = longNode &&
+            wholeDocRect.height <= lineHeightFor(node, lineHeights) * 1.5;
+          let rtl = false;
+          if (singleLine) {
+            try {
+              rtl = getComputedStyle(node.parentElement).direction === 'rtl';
+            } catch (_) {
+              rtl = false;
+            }
+          }
+          const horizontalWindow = singleLine && !rtl && longNode && !fullyInHorizontal;
+          let lo = 0;
+          let hi = partCount - 1;
+          if ((!fullyInVertical || horizontalWindow) && longNode) {
+            const rectAt = index => {
+              if (entry.rects.has(index)) return entry.rects.get(index);
+              const part = parts[index];
+              let docRect = null;
+              if (!C0_CONTROL.test(part.text)) {
+                const measuredRect = rangeRectWith(measurementRange, node, part.start, part.end);
+                docRect = measuredRect ? translateRect(measuredRect, scrollX, scrollY) : null;
+              }
+              entry.rects.set(index, docRect);
+              return docRect;
+            };
+            const neighborRectAt = index => {
+              let rect = rectAt(index);
+              if (rect) return rect;
+              for (let distance = 1; distance <= 64; distance += 1) {
+                const before = index - distance;
+                if (before >= 0) {
+                  rect = rectAt(before);
+                  if (rect) return rect;
+                }
+                const after = index + distance;
+                if (after < partCount) {
+                  rect = rectAt(after);
+                  if (rect) return rect;
+                }
+                if (before < 0 && after >= partCount) break;
+              }
+              return null;
+            };
+            if (!fullyInVertical) {
+              let low = 0;
+              let high = partCount;
+              while (low < high) {
+                const mid = (low + high) >>> 1;
+                const rect = neighborRectAt(mid);
+                if (!rect || rect.bottom >= vTopDoc - SEARCH_PADDING) high = mid;
+                else low = mid + 1;
+              }
+              lo = low;
+              low = 0;
+              high = partCount;
+              while (low < high) {
+                const mid = (low + high) >>> 1;
+                const rect = neighborRectAt(mid);
+                if (rect && rect.top > vBottomDoc + SEARCH_PADDING) high = mid;
+                else low = mid + 1;
+              }
+              hi = low - 1;
+            }
+            if (horizontalWindow && lo <= hi) {
+              // A single LTR line has monotonically increasing char rects along x.
+              // Multi-line nodes reset x per line, so only apply this to one line.
+              let low = 0;
+              let high = partCount;
+              while (low < high) {
+                const mid = (low + high) >>> 1;
+                const rect = neighborRectAt(mid);
+                if (!rect || rect.right >= xMinDoc - SEARCH_PADDING) high = mid;
+                else low = mid + 1;
+              }
+              const horizontalLo = low;
+              low = 0;
+              high = partCount;
+              while (low < high) {
+                const mid = (low + high) >>> 1;
+                const rect = neighborRectAt(mid);
+                if (rect && rect.left > xMaxDoc + SEARCH_PADDING) high = mid;
+                else low = mid + 1;
+              }
+              const horizontalHi = low - 1;
+              lo = Math.max(lo, horizontalLo);
+              hi = Math.min(hi, horizontalHi);
+            }
+          }
+          if (lo > hi) continue;
           const info = { node, text: '', endOffset: 0, chars: [] };
-          for (let i = 0; i < partCount; i += 1) {
+          for (let i = lo; i <= hi; i += 1) {
+            if (measured >= MAX_CHARS) {
+              capped = true;
+              break;
+            }
             measured += 1;
             const part = parts[i];
-            const end = parts[i + 1]?.start ?? text.length;
-            info.endOffset = end;
+            info.endOffset = part.end;
             if (C0_CONTROL.test(part.text)) continue;
-            const rect = rangeRectWith(measurementRange, node, part.start, end);
-            if (!rect || !intersects(rect, bounds) || !intersects(rect, clip)) continue;
+            let rectDoc;
+            let rect;
+            if (entry.rects.has(i)) {
+              rectDoc = entry.rects.get(i);
+              if (!rectDoc) continue;
+              if (!intersects(rectDoc, docBounds) || !intersects(rectDoc, docClip)) continue;
+              rect = translateRect(rectDoc, -scrollX, -scrollY);
+            } else {
+              const measuredRect = rangeRectWith(measurementRange, node, part.start, part.end);
+              rectDoc = measuredRect ? translateRect(measuredRect, scrollX, scrollY) : null;
+              entry.rects.set(i, rectDoc);
+              if (!rectDoc || !intersects(rectDoc, docBounds) || !intersects(rectDoc, docClip)) continue;
+              rect = measuredRect;
+            }
             const character = {
               node,
               start: part.start,
-              end,
+              end: part.end,
               text: part.text,
               rect,
               lineHeight: lineHeightFor(node, lineHeights),
@@ -396,6 +608,9 @@
       this.nodes = nodes;
       this.nodeLookup = nodeLookup;
       if (this.onRebuild) this.onRebuild(this);
+      const finishedAt = nowMs();
+      this.lastRebuildMs = Math.max(0, finishedAt - startedAt);
+      this.lastRebuildEnd = finishedAt;
     }
 
     findChar(node, offset) {
